@@ -1,0 +1,408 @@
+import cookie from '@fastify/cookie';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import websocket from '@fastify/websocket';
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import { existsSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+import { ChatEngine } from './chat.ts';
+import type { Config } from './config.ts';
+import { Vault } from './crypto.ts';
+import { Hub } from './hub.ts';
+import { Images, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, sniffImage } from './images.ts';
+import { Models } from './models.ts';
+import { Store } from './store.ts';
+import { ROUTES, type Device, type Route } from './types.ts';
+
+const COOKIE = 'lyra_session';
+const COOKIE_AGE = 400 * 24 * 60 * 60; // the longest browsers allow
+const INVITE_MS = 10 * 60 * 1000;
+const PUBLIC = new Set(['/api/health', '/api/session', '/api/pair']);
+
+class HttpError extends Error {
+  readonly statusCode: number;
+  constructor(statusCode: number, message: string) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    device?: Device;
+  }
+}
+
+const route = z.enum(ROUTES as [Route, ...Route[]]);
+const due = z.string().max(40).refine((v) => !Number.isNaN(Date.parse(v)), 'not a valid date').nullable();
+
+const Bodies = {
+  pair: z.object({ code: z.string().min(4).max(20), name: z.string().trim().min(1).max(60) }),
+  message: z.object({
+    text: z.string().max(8000),
+    images: z.array(z.uuid()).max(MAX_IMAGES_PER_MESSAGE).default([]),
+    clientId: z.uuid(),
+    timeZone: z.string().max(60).optional(),
+  }),
+  model: z.object({ key: z.string().min(3).max(200) }),
+  customModel: z.object({ route, id: z.string().trim().regex(/^[\w./:~-]{2,120}$/, 'That does not look like a model ID.') }),
+  key: z.object({ key: z.string().trim().min(8).max(400).regex(/^\S+$/, 'Keys have no spaces.') }),
+  settings: z.object({ spendCap: z.number().min(0).max(100_000).nullable() }),
+  task: z.object({ title: z.string().trim().min(1).max(200), note: z.string().max(1000).optional(), due: due.optional() }),
+  taskPatch: z.object({
+    title: z.string().trim().min(1).max(200).optional(),
+    note: z.string().max(1000).optional(),
+    due: due.optional(),
+    done: z.boolean().optional(),
+  }),
+};
+
+function body<T extends z.ZodType>(schema: T, request: FastifyRequest): z.infer<T> {
+  const parsed = schema.safeParse(request.body);
+  if (!parsed.success) throw new HttpError(400, parsed.error.issues[0]?.message ?? 'Bad request');
+  return parsed.data;
+}
+
+const validTimeZone = (zone: string): boolean => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Browsers always send Origin on cross-site writes and socket upgrades. */
+function sameOrigin(request: FastifyRequest): boolean {
+  const origin = request.headers.origin;
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === request.host;
+  } catch {
+    return false;
+  }
+}
+
+function tokenFrom(request: FastifyRequest): string | null {
+  const header = request.headers.authorization;
+  if (header?.startsWith('Bearer ')) return header.slice(7);
+  return request.cookies[COOKIE] ?? null;
+}
+
+function setSession(request: FastifyRequest, reply: FastifyReply, token: string): void {
+  reply.setCookie(COOKIE, token, {
+    path: '/', httpOnly: true, sameSite: 'strict', secure: request.protocol === 'https', maxAge: COOKIE_AGE,
+  });
+}
+
+export async function buildApp(config: Config) {
+  mkdirSync(config.dataDir, { recursive: true });
+  const store = new Store(config.dataDir, new Vault(config.dataDir, config.secretKey));
+  store.recoverInterrupted();
+  const hub = new Hub();
+  const models = new Models(config, store);
+  const images = new Images(config.dataDir, store);
+  const engine = new ChatEngine(config, store, models, images, hub);
+
+  const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 256 * 1024, forceCloseConnections: true });
+
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:', 'blob:'],
+        fontSrc: ["'self'"],
+        connectSrc: ["'self'"],
+        workerSrc: ["'self'"],
+        manifestSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+  });
+  await app.register(cookie);
+  await app.register(rateLimit, { global: false });
+  await app.register(websocket, { options: { maxPayload: 4096 } });
+
+  app.addContentTypeParser(
+    ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
+    { parseAs: 'buffer', bodyLimit: MAX_IMAGE_BYTES },
+    (_request, payload, done) => done(null, payload),
+  );
+
+  app.setErrorHandler((error: Error & { statusCode?: number }, _request, reply) => {
+    const status = error.statusCode ?? 500;
+    if (status >= 500) console.error(error);
+    reply.status(status).send({ error: status >= 500 ? 'Something broke on the server.' : error.message });
+  });
+
+  app.addHook('onRequest', async (request) => {
+    const url = request.url.split('?')[0]!;
+    if (!url.startsWith('/api/')) return;
+    const writes = !['GET', 'HEAD', 'OPTIONS'].includes(request.method) || url === '/api/ws';
+    if (writes && !sameOrigin(request)) throw new HttpError(403, 'Cross-site request blocked.');
+    if (PUBLIC.has(url)) return;
+    const token = tokenFrom(request);
+    const device = token ? store.deviceForToken(token) : null;
+    if (!device) throw new HttpError(401, 'This device is not paired.');
+    request.device = device;
+  });
+
+  app.addHook('onSend', async (request, reply) => {
+    if (request.url.startsWith('/api/') && !reply.getHeader('cache-control')) reply.header('cache-control', 'no-store');
+  });
+
+  const announceModels = () => hub.broadcast({ type: 'models' });
+  const announceTasks = () => hub.broadcast({ type: 'tasks', tasks: store.listTasks() });
+  const spend = () => ({ spent: store.spent(), cap: store.getSetting<number | null>('spendCap', null) });
+
+  const logo = (name: Route): string | null => {
+    for (const ext of ['svg', 'png']) {
+      if (existsSync(path.join(config.webDir, 'logos', `${name}.${ext}`))) return `/logos/${name}.${ext}`;
+    }
+    return null;
+  };
+
+  // --- pairing ---
+
+  app.get('/api/health', async () => ({ ok: true }));
+
+  app.get('/api/session', async (request, reply) => {
+    const token = tokenFrom(request);
+    const device = token ? store.deviceForToken(token) : null;
+    // Visiting the app keeps the session cookie from expiring.
+    if (device && request.cookies[COOKIE]) setSession(request, reply, request.cookies[COOKIE]);
+    return { device };
+  });
+
+  app.post('/api/pair', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const { code, name } = body(Bodies.pair, request);
+    const result = store.pair(code, name);
+    if (!result) throw new HttpError(403, 'That code is wrong or expired.');
+    setSession(request, reply, result.token);
+    hub.broadcast({ type: 'devices' });
+    return reply.status(201).send({ device: result.device });
+  });
+
+  app.get('/api/devices', async (request) => ({
+    devices: store.listDevices().map((d) => ({ ...d, current: d.id === request.device!.id })),
+  }));
+
+  app.post('/api/devices/invite', async (request) => {
+    const { code, expiresAt } = store.createPairCode(INVITE_MS);
+    const base = config.publicUrl ?? `${request.protocol}://${request.host}`;
+    // The code rides in the #fragment, which is never sent to the server or logged.
+    return { code, expiresAt, url: `${base}/#pair=${code}` };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/devices/:id', async (request, reply) => {
+    if (!store.removeDevice(request.params.id)) throw new HttpError(404, 'No such device.');
+    hub.disconnect(request.params.id);
+    hub.broadcast({ type: 'devices' });
+    if (request.params.id === request.device!.id) reply.clearCookie(COOKIE, { path: '/' });
+    return { ok: true };
+  });
+
+  // --- state and sync ---
+
+  app.get('/api/state', async (request) => ({
+    device: request.device,
+    messages: store.recentMessages(300),
+    tasks: store.listTasks(),
+    keys: store.keyStatus(),
+    spend: spend(),
+    busy: engine.busy,
+    logos: { mistral: logo('mistral'), openrouter: logo('openrouter') },
+  }));
+
+  app.get('/api/ws', { websocket: true }, (socket, request) => {
+    hub.add(socket, request.device!.id);
+    const ping = setInterval(() => socket.readyState === socket.OPEN && socket.ping(), 30_000);
+    socket.on('close', () => clearInterval(ping));
+  });
+
+  // --- chat ---
+
+  app.post('/api/messages', async (request, reply) => {
+    const input = body(Bodies.message, request);
+    const text = input.text.trim();
+    if (!text && input.images.length === 0) throw new HttpError(400, 'Nothing to send.');
+    // A retried send must not post the same text twice.
+    const existing = store.messageByClientId(input.clientId);
+    if (existing) return { message: existing };
+    if (input.images.some((id) => !store.imageMime(id))) throw new HttpError(400, 'A photo failed to upload. Add it again.');
+    if (input.timeZone && validTimeZone(input.timeZone)) store.setSetting('timeZone', input.timeZone);
+    const message = store.addMessage({ role: 'user', text, images: input.images, clientId: input.clientId });
+    hub.broadcast({ type: 'message', message });
+    engine.kick();
+    return reply.status(201).send({ message });
+  });
+
+  app.post<{ Params: { id: string } }>('/api/messages/:id/retry', async (request) => {
+    if (engine.busy) throw new HttpError(409, 'Lyra is still replying.');
+    const history = store.recentMessages(100);
+    const failed = history.findLast((m) => m.role === 'assistant');
+    if (!failed || failed.id !== request.params.id || (failed.status !== 'error' && failed.status !== 'stopped')) {
+      throw new HttpError(400, 'Only the latest reply can be retried.');
+    }
+    const asked = history.findLast((m) => m.role === 'user' && m.seq < failed.seq);
+    if (!asked) throw new HttpError(400, 'Nothing to retry.');
+    store.deleteMessage(failed.id);
+    hub.broadcast({ type: 'message_removed', id: failed.id });
+    store.setSetting('answeredSeq', asked.seq - 1);
+    engine.kick();
+    return { ok: true };
+  });
+
+  app.post('/api/stop', async () => {
+    engine.stop();
+    return { ok: true };
+  });
+
+  app.delete('/api/messages', async () => {
+    engine.stop();
+    await engine.idle();
+    await images.remove(store.clearChat());
+    hub.broadcast({ type: 'cleared' });
+    return { ok: true };
+  });
+
+  app.post('/api/images', { bodyLimit: MAX_IMAGE_BYTES }, async (request, reply) => {
+    const data = request.body;
+    if (!Buffer.isBuffer(data)) throw new HttpError(415, 'Send a JPEG, PNG, WebP or GIF.');
+    const mime = sniffImage(data);
+    if (!mime) throw new HttpError(415, 'That file is not a photo I can read.');
+    return reply.status(201).send({ id: await images.save(data, mime) });
+  });
+
+  app.get<{ Params: { id: string } }>('/api/images/:id', async (request, reply) => {
+    const image = await images.read(request.params.id);
+    if (!image) throw new HttpError(404, 'Photo not found.');
+    return reply.header('cache-control', 'private, max-age=31536000, immutable').type(image.mime).send(image.data);
+  });
+
+  // --- models ---
+
+  app.get<{ Querystring: { refresh?: string } }>('/api/models', async (request) => ({
+    ...(await models.catalog(request.query.refresh === '1')),
+    custom: models.customList(),
+  }));
+
+  app.put('/api/model', async (request) => {
+    const { key } = body(Bodies.model, request);
+    if (!(await models.all()).some((m) => m.key === key)) throw new HttpError(404, 'That model is not available.');
+    store.setSetting('selectedModel', key);
+    announceModels();
+    return { ok: true };
+  });
+
+  app.post('/api/models/custom', async (request) => {
+    const input = body(Bodies.customModel, request);
+    const list = models.customList().filter((m) => !(m.route === input.route && m.id === input.id));
+    store.setSetting('customModels', [...list, input]);
+    announceModels();
+    return { ok: true };
+  });
+
+  app.delete('/api/models/custom', async (request) => {
+    const input = body(Bodies.customModel, request);
+    store.setSetting('customModels', models.customList().filter((m) => !(m.route === input.route && m.id === input.id)));
+    announceModels();
+    return { ok: true };
+  });
+
+  // --- keys and settings ---
+
+  const routeParam = (value: string): Route => {
+    const parsed = route.safeParse(value);
+    if (!parsed.success) throw new HttpError(404, 'No such provider.');
+    return parsed.data;
+  };
+
+  const keysChanged = (provider: Route) => {
+    models.invalidate(provider);
+    hub.broadcast({ type: 'keys', keys: store.keyStatus() });
+    announceModels();
+  };
+
+  app.put<{ Params: { provider: string } }>('/api/keys/:provider', async (request) => {
+    const provider = routeParam(request.params.provider);
+    const { key } = body(Bodies.key, request);
+    const check = await models.verifyKey(provider, key);
+    if (check === 'rejected') throw new HttpError(400, 'That key was rejected. Check you copied all of it.');
+    store.setKey(provider, key);
+    keysChanged(provider);
+    return { verified: check === 'ok' };
+  });
+
+  app.delete<{ Params: { provider: string } }>('/api/keys/:provider', async (request) => {
+    const provider = routeParam(request.params.provider);
+    store.deleteKey(provider);
+    keysChanged(provider);
+    return { ok: true };
+  });
+
+  app.put('/api/settings', async (request) => {
+    const { spendCap } = body(Bodies.settings, request);
+    store.setSetting('spendCap', spendCap);
+    hub.broadcast({ type: 'spend', ...spend() });
+    return spend();
+  });
+
+  // --- tasks ---
+
+  app.post('/api/tasks', async (request, reply) => {
+    const task = store.addTask(body(Bodies.task, request));
+    announceTasks();
+    return reply.status(201).send({ task });
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/tasks/:id', async (request) => {
+    const task = store.updateTask(request.params.id, body(Bodies.taskPatch, request));
+    if (!task) throw new HttpError(404, 'No such task.');
+    announceTasks();
+    return { task };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/tasks/:id', async (request) => {
+    if (!store.deleteTask(request.params.id)) throw new HttpError(404, 'No such task.');
+    announceTasks();
+    return { ok: true };
+  });
+
+  // --- the app itself ---
+
+  const hasWeb = existsSync(path.join(config.webDir, 'index.html'));
+  if (hasWeb) {
+    await app.register(fastifyStatic, {
+      root: config.webDir,
+      cacheControl: false,
+      setHeaders: (reply, file) => {
+        const immutable = file.includes(`${path.sep}assets${path.sep}`);
+        reply.header('cache-control', immutable ? 'public, max-age=31536000, immutable' : 'no-cache');
+      },
+    });
+  }
+  app.setNotFoundHandler((request, reply) => {
+    if (hasWeb && request.method === 'GET' && !request.url.startsWith('/api/')) return reply.sendFile('index.html');
+    return reply.status(404).send({ error: 'Not found.' });
+  });
+
+  app.addHook('preClose', async () => {
+    engine.stop();
+    hub.closeAll();
+  });
+  app.addHook('onClose', async () => {
+    await engine.idle();
+    store.close();
+  });
+
+  return { app, store, engine, models };
+}

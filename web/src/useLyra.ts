@@ -1,0 +1,215 @@
+// All app state, kept in step with the server so every device shows the same thing.
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { api, errorText, UNPAIRED_EVENT } from './api.ts';
+import { timeZone, uuid } from './format.ts';
+import type { Catalog, Device, Message, Pending, Photo, ServerEvent, Snapshot } from './types.ts';
+
+export type Status = 'loading' | 'ready' | 'unpaired' | 'offline';
+
+type Data = Omit<Snapshot, 'device'> & { device: Device | null };
+type Change = ServerEvent | { type: 'snapshot'; state: Snapshot };
+
+const EMPTY: Data = {
+  device: null, messages: [], tasks: [], busy: false,
+  keys: { mistral: null, openrouter: null },
+  spend: { spent: 0, cap: null },
+  logos: { mistral: null, openrouter: null },
+};
+
+function upsert(list: Message[], message: Message): Message[] {
+  const index = list.findIndex((m) => m.id === message.id);
+  if (index >= 0) return list.with(index, message);
+  return [...list, message].sort((a, b) => a.seq - b.seq);
+}
+
+function reduce(data: Data, change: Change): Data {
+  switch (change.type) {
+    case 'snapshot': return change.state;
+    case 'message': return { ...data, messages: upsert(data.messages, change.message) };
+    case 'message_removed': return { ...data, messages: data.messages.filter((m) => m.id !== change.id) };
+    case 'cleared': return { ...data, messages: [] };
+    case 'busy': return { ...data, busy: change.busy };
+    case 'tasks': return { ...data, tasks: change.tasks };
+    case 'spend': return { ...data, spend: { spent: change.spent, cap: change.cap === undefined ? data.spend.cap : change.cap } };
+    case 'keys': return { ...data, keys: change.keys };
+    default: return data;
+  }
+}
+
+export function useLyra() {
+  const [status, setStatus] = useState<Status>('loading');
+  const [data, dispatch] = useReducer(reduce, EMPTY);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [pending, setPending] = useState<Pending[]>([]);
+  const [devicesRevision, setDevicesRevision] = useState(0);
+  const [session, setSession] = useState(0);
+  const queue = useRef(Promise.resolve());
+
+  const loadCatalog = useCallback(
+    () => api<Catalog>('GET', '/api/models').then(setCatalog).catch(() => {}),
+    [],
+  );
+
+  useEffect(() => {
+    let stopped = false;
+    let socket: WebSocket | null = null;
+    let timer: number | undefined;
+    let delay = 1000;
+    let generation = 0;
+    // Events that arrive while a snapshot is loading are replayed on top of it.
+    let held: ServerEvent[] | null = null;
+
+    const apply = (event: ServerEvent) => {
+      if (event.type === 'models') return void loadCatalog();
+      if (event.type === 'devices') return setDevicesRevision((n) => n + 1);
+      if (event.type === 'message' && event.message.clientId) {
+        const { clientId } = event.message;
+        setPending((list) => list.filter((p) => p.clientId !== clientId));
+      }
+      dispatch(event);
+    };
+
+    const sync = async () => {
+      const mine = ++generation;
+      held ??= [];
+      let state: Snapshot | null = null;
+      try {
+        state = await api<Snapshot>('GET', '/api/state');
+      } finally {
+        if (!stopped && mine === generation) {
+          if (state) dispatch({ type: 'snapshot', state });
+          const replay = held ?? [];
+          held = null;
+          replay.forEach(apply);
+        }
+      }
+      if (stopped) return;
+      setStatus('ready');
+      await loadCatalog();
+    };
+
+    const retryLater = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(start, delay);
+      delay = Math.min(delay * 2, 15_000);
+    };
+
+    const connect = () => {
+      const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+      const next = new WebSocket(`${scheme}://${location.host}/api/ws`);
+      socket = next;
+      next.onopen = () => {
+        delay = 1000;
+        setConnected(true);
+        sync().catch(() => next.close());
+      };
+      next.onmessage = (raw) => {
+        const event = JSON.parse(raw.data as string) as ServerEvent;
+        if (held) held.push(event);
+        else apply(event);
+      };
+      next.onclose = (event) => {
+        if (stopped || socket !== next) return;
+        socket = null;
+        setConnected(false);
+        if (event.code === 4001) setStatus('unpaired');
+        else retryLater();
+      };
+    };
+
+    async function start() {
+      window.clearTimeout(timer);
+      try {
+        const { device } = await api<{ device: Device | null }>('GET', '/api/session');
+        if (stopped || socket) return;
+        if (!device) return setStatus('unpaired');
+        await sync();
+        if (!stopped && !socket) connect();
+      } catch {
+        if (stopped) return;
+        setStatus((current) => (current === 'ready' ? current : 'offline'));
+        retryLater();
+      }
+    }
+
+    const wake = () => {
+      if (document.visibilityState !== 'visible') return;
+      delay = 1000;
+      if (socket) sync().catch(() => {});
+      else void start();
+    };
+    const unpaired = () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      socket?.close();
+      setStatus('unpaired');
+    };
+
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('online', wake);
+    window.addEventListener(UNPAIRED_EVENT, unpaired);
+    void start();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+      socket?.close();
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('online', wake);
+      window.removeEventListener(UNPAIRED_EVENT, unpaired);
+    };
+  }, [session, loadCatalog]);
+
+  const deliver = useCallback(async (item: Pending) => {
+    const update = (patch: Partial<Pending>) =>
+      setPending((list) => list.map((p) => (p.clientId === item.clientId ? { ...p, ...patch } : p)));
+    update({ failed: null });
+    try {
+      for (const photo of item.photos) {
+        photo.id ??= (await api<{ id: string }>('POST', '/api/images', photo.blob)).id;
+      }
+      const { message } = await api<{ message: Message }>('POST', '/api/messages', {
+        text: item.text,
+        images: item.photos.map((p) => p.id),
+        clientId: item.clientId,
+        timeZone: timeZone(),
+      });
+      dispatch({ type: 'message', message });
+      setPending((list) => list.filter((p) => p.clientId !== item.clientId));
+      window.setTimeout(() => item.photos.forEach((p) => URL.revokeObjectURL(p.preview)), 2000);
+    } catch (error) {
+      update({ failed: errorText(error) });
+    }
+  }, []);
+
+  // One at a time, so texts arrive in the order they were written.
+  const enqueue = useCallback((item: Pending) => {
+    queue.current = queue.current.then(() => deliver(item));
+  }, [deliver]);
+
+  const send = useCallback((text: string, photos: Photo[] = []) => {
+    const item: Pending = { clientId: uuid(), text, photos, createdAt: Date.now(), failed: null };
+    setPending((list) => [...list, item]);
+    enqueue(item);
+  }, [enqueue]);
+
+  const discard = useCallback((clientId: string) => {
+    setPending((list) => list.filter((p) => p.clientId !== clientId));
+  }, []);
+
+  const reload = useCallback(() => {
+    setStatus('loading');
+    setSession((n) => n + 1);
+  }, []);
+
+  const model = catalog?.groups.flatMap((g) => g.models).find((m) => m.key === catalog.selected) ?? null;
+
+  return {
+    status, connected, catalog, model, pending, devicesRevision,
+    ...data,
+    send, discard, reload, loadCatalog,
+    resend: enqueue,
+  };
+}
+
+export type Lyra = ReturnType<typeof useLyra>;

@@ -1,0 +1,215 @@
+import type { Config } from './config.ts';
+import type { Hub } from './hub.ts';
+import type { Images } from './images.ts';
+import type { Models } from './models.ts';
+import { systemPrompt } from './prompt.ts';
+import { ProviderError, streamCompletion, type ChatMessage, type ContentPart } from './provider.ts';
+import type { Store } from './store.ts';
+import { runTool, TOOL_DEFINITIONS } from './tools.ts';
+import type { Action, Message, Model } from './types.ts';
+
+const HISTORY = 40;
+const PHOTO_MESSAGES = 3;
+const MAX_TOOL_ROUNDS = 8;
+
+export class ChatEngine {
+  private running: Promise<void> | null = null;
+  private abort: AbortController | null = null;
+  private readonly config: Config;
+  private readonly store: Store;
+  private readonly models: Models;
+  private readonly images: Images;
+  private readonly hub: Hub;
+
+  constructor(config: Config, store: Store, models: Models, images: Images, hub: Hub) {
+    this.config = config;
+    this.store = store;
+    this.models = models;
+    this.images = images;
+    this.hub = hub;
+  }
+
+  get busy(): boolean {
+    return this.running !== null;
+  }
+
+  /** Reply to anything unanswered. Safe to call at any time. */
+  kick(): void {
+    if (this.running) return;
+    this.running = this.drain()
+      .catch((error: unknown) => console.error('chat loop failed:', error))
+      .finally(() => {
+        this.running = null;
+        this.hub.broadcast({ type: 'busy', busy: false });
+        if (this.hasUnanswered()) this.kick();
+      });
+    this.hub.broadcast({ type: 'busy', busy: true });
+  }
+
+  idle(): Promise<void> {
+    return this.running ?? Promise.resolve();
+  }
+
+  stop(): void {
+    this.abort?.abort();
+  }
+
+  /** "answeredSeq" is the newest user message that has had (or been refused) a reply. */
+  private hasUnanswered(): boolean {
+    return this.store.latestUserSeq() > this.store.getSetting('answeredSeq', 0);
+  }
+
+  private async drain(): Promise<void> {
+    // Texts sent while Lyra is typing get answered together in the next reply.
+    while (this.hasUnanswered()) await this.reply();
+  }
+
+  private async reply(): Promise<void> {
+    const model = await this.models.selected();
+    // Read this with no await before the insert below, so a new text can never
+    // slip in between "what we're answering" and the reply that answers it.
+    const upToSeq = this.store.latestUserSeq();
+    const message = this.store.addMessage({ role: 'assistant', model: model?.name ?? null, status: 'streaming' });
+    this.hub.broadcast({ type: 'message', message });
+
+    const abort = new AbortController();
+    this.abort = abort;
+    let text = '';
+    const actions: Action[] = [];
+    let lastPush = 0;
+    const push = (force = false) => {
+      if (!force && Date.now() - lastPush < 60) return;
+      lastPush = Date.now();
+      this.hub.broadcast({ type: 'message', message: { ...message, text, actions } });
+    };
+    const finish = (patch: Partial<Message>) => {
+      const saved = this.store.updateMessage(message.id, { text, actions, ...patch });
+      // A cleared chat deletes the row while we are still working on it.
+      if (saved) this.hub.broadcast({ type: 'message', message: saved });
+    };
+
+    try {
+      if (!model) throw new ProviderError('Add your Mistral or OpenRouter key in Admin to wake me up.');
+      const cap = this.store.getSetting<number | null>('spendCap', null);
+      if (cap !== null && this.store.spent() >= cap) {
+        throw new ProviderError(`You hit your $${cap.toFixed(2)} monthly cap. Raise it in Admin to keep chatting.`);
+      }
+      const apiKey = this.store.getKey(model.route);
+      if (!apiKey) throw new ProviderError('That model\'s API key is missing. Check Admin.');
+
+      const messages = await this.context(model, upToSeq);
+      const baseUrl = model.route === 'mistral' ? this.config.mistralBaseUrl : this.config.openrouterBaseUrl;
+
+      for (let round = 0; ; round++) {
+        let needsBreak = text.length > 0;
+        const completion = await streamCompletion({
+          route: model.route, baseUrl, apiKey, model: model.id, messages,
+          tools: model.tools && round < MAX_TOOL_ROUNDS ? TOOL_DEFINITIONS : undefined,
+          signal: abort.signal,
+          onText: (delta) => {
+            if (needsBreak) text += '\n\n';
+            needsBreak = false;
+            text += delta;
+            push();
+          },
+        });
+        this.record(model, completion.usage);
+        if (completion.toolCalls.length === 0 || round >= MAX_TOOL_ROUNDS) break;
+
+        messages.push({
+          role: 'assistant',
+          content: completion.text,
+          tool_calls: completion.toolCalls,
+          ...(completion.reasoningDetails.length ? { reasoning_details: completion.reasoningDetails } : {}),
+        });
+        for (const call of completion.toolCalls) {
+          abort.signal.throwIfAborted();
+          const { result, action } = runTool(this.store, call.function.name, call.function.arguments);
+          if (action) {
+            actions.push(action);
+            this.hub.broadcast({ type: 'tasks', tasks: this.store.listTasks() });
+            push(true);
+          }
+          messages.push({
+            role: 'tool',
+            tool_call_id: call.id,
+            ...(model.route === 'mistral' ? { name: call.function.name } : {}),
+            content: JSON.stringify(result),
+          });
+        }
+      }
+
+      if (!text && actions.length === 0) throw new ProviderError('The model sent back an empty reply. Retry or try another model.');
+      finish({ status: 'ok' });
+    } catch (error) {
+      if (abort.signal.aborted) {
+        finish({ status: 'stopped' });
+      } else {
+        if (!(error instanceof ProviderError)) console.error('reply failed:', error);
+        finish({ status: 'error', error: error instanceof ProviderError ? error.message : 'Something broke on the server. Check its logs.' });
+      }
+    } finally {
+      this.abort = null;
+      this.store.setSetting('answeredSeq', upToSeq);
+      this.hub.broadcast({ type: 'spend', spent: this.store.spent() });
+    }
+  }
+
+  private record(model: Model, usage: { input: number; output: number; cost: number | null } | null): void {
+    if (!usage) return;
+    const estimate =
+      model.input === null || model.output === null ? 0 : (usage.input * model.input + usage.output * model.output) / 1_000_000;
+    this.store.addSpend(usage.cost ?? estimate);
+  }
+
+  private async context(model: Model, upToSeq: number): Promise<ChatMessage[]> {
+    const history = this.store
+      .recentMessages(HISTORY)
+      // Include replies sent after the user's text only if they are finished ones.
+      .filter((m) => (m.role === 'user' ? m.seq <= upToSeq : (m.status === 'ok' || m.status === 'stopped') && (m.text || m.actions.length)));
+
+    const withPhotos = history.filter((m) => m.role === 'user' && m.images.length > 0).slice(-PHOTO_MESSAGES);
+    const answered = this.store.getSetting('answeredSeq', 0);
+    const pending = history.filter((m) => m.role === 'user' && m.seq > answered);
+    if (!model.vision && pending.some((m) => m.images.length > 0)) {
+      throw new ProviderError(`${model.name} can't see photos. Pick a model with the photo icon, then retry.`);
+    }
+
+    const messages: ChatMessage[] = [
+      {
+        role: 'system',
+        content: systemPrompt({
+          now: new Date(),
+          timeZone: this.store.getSetting('timeZone', 'UTC'),
+          tasks: this.store.listTasks(),
+          canUseTools: model.tools,
+        }),
+      },
+    ];
+
+    // A trimmed history should still open with something the user said.
+    const start = history.findIndex((m) => m.role === 'user');
+    for (const m of history.slice(Math.max(start, 0))) {
+      if (m.role === 'assistant') {
+        // Plain sentences only: bracketed "tool log" text gets copied by models instead of using the tool.
+        messages.push({ role: 'assistant', content: m.text || `Saved to your list: ${m.actions.map((a) => a.title).join(', ')}` });
+        continue;
+      }
+      if (m.images.length === 0) {
+        messages.push({ role: 'user', content: m.text });
+        continue;
+      }
+      const urls = model.vision && withPhotos.includes(m)
+        ? (await Promise.all(m.images.map((id) => this.images.dataUrl(id)))).filter((u): u is string => u !== null)
+        : [];
+      if (urls.length === 0) {
+        messages.push({ role: 'user', content: `${m.text}\n[sent ${m.images.length} photo(s) earlier]`.trim() });
+        continue;
+      }
+      const parts: ContentPart[] = [{ type: 'text', text: m.text || 'Take a look at this.' }];
+      for (const url of urls) parts.push({ type: 'image_url', image_url: { url } });
+      messages.push({ role: 'user', content: parts });
+    }
+    return messages;
+  }
+}
