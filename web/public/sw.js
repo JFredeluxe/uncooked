@@ -1,5 +1,5 @@
 // Keeps the app opening instantly. Chats and photos (/api) are never cached.
-const CACHE = 'uncooked-v3';
+const CACHE = 'uncooked-v4';
 
 self.addEventListener('install', () => self.skipWaiting());
 

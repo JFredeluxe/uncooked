@@ -20,6 +20,7 @@ import { Push, type Send } from './push.ts';
 import { Reminders } from './reminders.ts';
 import { Store } from './store.ts';
 import { REPEATS, ROUTES, type Device, type Repeat, type Route } from './types.ts';
+import { VERSION } from './version.ts';
 import { MAX_AUDIO_BYTES, MAX_SPOKEN_CHARS, Voice, wavSeconds } from './voice.ts';
 
 const COOKIE = 'lyra_session';
@@ -185,7 +186,8 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
         imgSrc: ["'self'", 'data:', 'blob:'],
         fontSrc: ["'self'"],
         connectSrc: ["'self'"],
-        workerSrc: ["'self'"],
+        // blob: for the worker that draws the liquid glass lenses.
+        workerSrc: ["'self'", 'blob:'],
         manifestSrc: ["'self'"],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
@@ -249,7 +251,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
 
   // --- pairing ---
 
-  app.get('/api/health', async () => ({ ok: true }));
+  app.get('/api/health', async () => ({ ok: true, version: VERSION }));
 
   app.get('/api/session', async (request, reply) => {
     const token = tokenFrom(request);

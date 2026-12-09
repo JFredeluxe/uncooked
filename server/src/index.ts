@@ -1,6 +1,7 @@
 import { buildApp } from './app.ts';
 import { loadConfig, loadEnvFile } from './config.ts';
 import { problemServer } from './problem.ts';
+import { VERSION } from './version.ts';
 
 async function start(): Promise<void> {
   const config = loadConfig();
@@ -13,7 +14,7 @@ async function start(): Promise<void> {
   await app.listen({ host: config.host, port: config.port });
 
   const url = config.publicUrl ?? `http://localhost:${config.port}`;
-  console.log(`Uncooked 1.0 is running at ${url}`);
+  console.log(`Uncooked ${VERSION} is running at ${url}`);
 
   // On a cloud host there is no terminal to ask for a code, so every start offers
   // one. Only someone who can read the host's logs can see it.

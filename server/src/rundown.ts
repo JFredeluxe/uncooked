@@ -20,26 +20,26 @@ export function rundown(tasks: Task[], timeZone: string, now = Date.now()): stri
   const later = dated.filter((d) => daysBetween(now, d.at, timeZone) > 0);
 
   const { hour } = wallIn(now, timeZone);
-  const greeting = hour < 12 ? 'Morning' : hour < 17 ? 'Hey' : 'Evening';
+  const greeting = hour < 12 ? 'morning' : hour < 17 ? 'hey' : 'evening';
   const weekday = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'long' }).format(now);
-  const lines = [`${greeting}! It's ${weekday}.`];
+  const lines = [`${greeting}! it's ${weekday}.`];
 
   if (today.length) {
     const shown = today.slice(0, 4).map(({ task, at }) => (isDateOnly(task.due!) ? name(task) : `${name(task)} at ${spokenTime(at, timeZone)}`));
     if (today.length > 4) shown.push(`${count(today.length - 4)} more`);
-    lines.push(`You've got ${count(today.length)} ${today.length === 1 ? 'thing' : 'things'} today: ${list(shown)}.`);
+    lines.push(`you've got ${count(today.length)} ${today.length === 1 ? 'thing' : 'things'} today: ${list(shown)}.`);
   } else {
-    lines.push('Nothing is due today.');
+    lines.push('nothing is due today.');
   }
   if (overdue.length) {
     lines.push(
       overdue.length === 1
         ? `${name(overdue[0]!.task)} is overdue.`
-        : `${count(overdue.length)[0]!.toUpperCase()}${count(overdue.length).slice(1)} things are overdue, starting with ${name(overdue[0]!.task)}.`,
+        : `${count(overdue.length)} things are overdue, starting with ${name(overdue[0]!.task)}.`,
     );
   }
   const next = later[0];
-  if (next) lines.push(`Coming up: ${name(next.task)}, ${spokenDay(next.at, timeZone, now)}.`);
-  lines.push(today.length || overdue.length ? 'What are you tackling first?' : 'Anything you want to add?');
+  if (next) lines.push(`coming up: ${name(next.task)}, ${spokenDay(next.at, timeZone, now)}.`);
+  lines.push(today.length || overdue.length ? 'what are you tackling first?' : 'anything you wanna add?');
   return lines.join(' ').slice(0, 1100);
 }

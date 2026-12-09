@@ -5,7 +5,7 @@ import type { Lyra } from '../useLyra.ts';
 import { syncAlerts } from './alerts.ts';
 import { unlockAudio } from './audio.ts';
 
-const HELLO = "Hey! What's up?";
+const HELLO = "hey! what's up?";
 
 /** A notification's "Answer" button opens the app with the call id in the address. */
 function takeAnswerLink(): string {

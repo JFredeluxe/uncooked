@@ -1,10 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ink">#121020</color>
-    <style name="Theme.Uncooked" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/ink</item>
-        <item name="android:statusBarColor">@color/ink</item>
-        <item name="android:navigationBarColor">@color/ink</item>
-        <item name="android:colorAccent">#9A6BFF</item>
+    <!-- Light. The dark versions are in values-night, picked by the phone's own setting. -->
+    <color name="bg">#EFEAFC</color>
+    <color name="sky_top">#C9B8FF</color>
+    <color name="sky_middle">#E9E1FD</color>
+    <color name="sky_low">#D6C6FA</color>
+    <color name="text">#1C1638</color>
+    <color name="muted">#5D5482</color>
+    <color name="glass">#8CFFFFFF</color>
+    <color name="glass_edge">#CCFFFFFF</color>
+    <color name="accent">#6A3DF0</color>
+    <color name="star">#596A3DF0</color>
+    <color name="error">#BD2630</color>
+    <color name="ripple">#336A3DF0</color>
+
+    <style name="Theme.Uncooked" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">@color/accent</item>
     </style>
 </resources>

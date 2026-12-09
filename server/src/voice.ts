@@ -57,10 +57,10 @@ export class Voice {
 
   private ready(): Route {
     const route = this.route();
-    if (!route) throw new ProviderError('Add your Mistral or OpenRouter key in Admin before calling.');
+    if (!route) throw new ProviderError('Add your Mistral or OpenRouter key under You, then Setup, before calling.');
     const cap = this.store.getSetting<number | null>('spendCap', null);
     if (cap !== null && this.store.spent() >= cap) {
-      throw new ProviderError(`You hit your $${cap.toFixed(2)} monthly cap. Raise it in Admin to keep calling.`);
+      throw new ProviderError(`You hit your $${cap.toFixed(2)} monthly cap. Raise it under You, then Setup, to keep calling.`);
     }
     return route;
   }

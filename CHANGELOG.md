@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0
+
+- **All-new look.** Purple sky, liquid glass, light and dark following your
+  device, on the web app and the Android screens, plus a new icon
+- **New layout:** Today, Lyra (the chat), List and You. Choose which one opens
+  first under You → Devices
+- **Lyra texts like a person:** short, casual messages, a few in a row
+- Admin is now called **You**
+- Search on your list
+
+Updating on Android: remove the old app first, install the new one, then pair
+again. Your data stays on your server.
+
 ## 1.0
 
 New

@@ -19,7 +19,7 @@ export const focusReason = (label: string): string => (label ? `${FOCUS} on ${la
 function focusEnd(call: Call): string {
   const minutes = Math.max(1, Math.round((call.at - call.createdAt) / 60_000));
   const on = call.reason.startsWith(`${FOCUS} on `) ? ` on ${call.reason.slice(FOCUS.length + 4)}` : '';
-  return `Time's up! You locked in for ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}${on}. How did it go?`;
+  return `time's up! you locked in for ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}${on}. how'd it go?`;
 }
 
 /** Cancels any lock-in already counting down and starts a new one. */
@@ -34,7 +34,7 @@ export function planFocus(store: Store, minutes: number, label: string): { call:
 export function openingLine(call: Call, store: Store, now = Date.now()): string {
   if (call.kind === 'daily') return rundown(store.listTasks(), store.timeZone(), now);
   if (call.kind === 'focus') return focusEnd(call);
-  return call.reason ? `Hey, it's Lyra. I'm calling about ${call.reason}.` : "Hey, it's Lyra. What's up?";
+  return call.reason ? `hey, it's Lyra. calling about ${call.reason}.` : "hey, it's Lyra. what's up?";
 }
 
 export class CallCenter {
@@ -158,7 +158,7 @@ export class CallCenter {
   decline(id: string): Call | null {
     const call = this.settle(id, 'declined');
     if (call?.kind) this.post(openingLine(call, this.store));
-    else if (call?.reason) this.post(`No worries, you were busy. I was calling about ${call.reason}.`);
+    else if (call?.reason) this.post(`all good, you're busy. i was calling about ${call.reason} btw`);
     return call;
   }
 
@@ -191,7 +191,7 @@ export class CallCenter {
     this.post(
       call.kind
         ? openingLine(call, this.store)
-        : `I tried calling you${call.reason ? ` about ${call.reason}` : ''}. Tap the phone whenever you're free.`,
+        : `tried calling you${call.reason ? ` about ${call.reason}` : ''}. hit the phone button whenever you're free`,
     );
   }
 

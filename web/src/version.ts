@@ -1,1 +1,1 @@
-export const VERSION_LABEL = '1.0';
+export const VERSION_LABEL = '2.0';

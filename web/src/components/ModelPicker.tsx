@@ -1,9 +1,10 @@
+import { Button, SearchField } from '@onlymoein/liquidglass';
 import { useState } from 'react';
 import { api, errorText } from '../api.ts';
 import { priceLabel, usd } from '../format.ts';
 import { Icon } from '../icons.tsx';
 import type { Catalog, Model, ModelGroup, Route } from '../types.ts';
-import { Modal, RouteBadge, useToast } from './ui.tsx';
+import { BottomSheet, RouteBadge, useToast } from './ui.tsx';
 
 const HEADINGS: Record<Route, string> = { mistral: 'On your Mistral key', openrouter: 'On OpenRouter' };
 
@@ -78,13 +79,7 @@ function Body({ catalog, onClose, onManage }: { catalog: Catalog | null; onClose
         </p>
       ) : (
         <>
-          <label className="search">
-            <Icon name="search" size={16} />
-            <input
-              type="search" value={query} onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search models" aria-label="Search models"
-            />
-          </label>
+          <SearchField value={query} onValueChange={setQuery} placeholder="Search models" aria-label="Search models" variant="fill" />
           <div className="picker-list">
             {shown.map((group) => {
               const { via, from, mixed } = describe(group);
@@ -124,8 +119,8 @@ function Body({ catalog, onClose, onManage }: { catalog: Catalog | null; onClose
         </>
       )}
       <footer className="picker-foot">
-        <button type="button" className="soft" onClick={onManage}>Keys and model IDs</button>
-        <button type="button" className="soft" onClick={onClose}>Close</button>
+        <Button onClick={onManage}>Keys and model IDs</Button>
+        <Button onClick={onClose}>Close</Button>
       </footer>
     </div>
   );
@@ -133,8 +128,8 @@ function Body({ catalog, onClose, onManage }: { catalog: Catalog | null; onClose
 
 export function ModelPicker(props: { open: boolean; catalog: Catalog | null; onClose: () => void; onManage: () => void }) {
   return (
-    <Modal open={props.open} onClose={props.onClose} label="Choose a texting model" className="picker">
+    <BottomSheet open={props.open} onClose={props.onClose} label="Choose a texting model" tall className="picker">
       <Body catalog={props.catalog} onClose={props.onClose} onManage={props.onManage} />
-    </Modal>
+    </BottomSheet>
   );
 }

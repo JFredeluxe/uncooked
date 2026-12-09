@@ -98,16 +98,24 @@ try {
     ],
   });
 
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, timezoneId: 'America/New_York',
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, timezoneId: 'America/New_York', colorScheme: 'dark',
     userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Mobile Safari/537.36',
   });
   const p = await phone.newPage();
   watch(p, 'phone');
-  const shot = (page, name) => page.screenshot({ path: path.join(shots, `${name}.png`) });
+  // Sheets and screens slide in; let them land before the picture.
+  const shot = async (page, name) => {
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: path.join(shots, `${name}.png`) });
+  };
+  const tab = (name) => p.getByRole('tab', { name: new RegExp(`^${name}`) }).click();
+  const toChat = () => tab('Lyra');
+  const back = () => p.getByRole('button', { name: 'Back', exact: true }).click();
+  const section = (name) => p.getByRole('radio', { name, exact: true }).click();
 
   await p.goto(`${base}/#pair=${code}`);
   await p.getByRole('button', { name: 'Pair device' }).waitFor();
-  await p.getByText('1.0', { exact: false }).first().waitFor();
+  await p.getByText('2.0', { exact: false }).first().waitFor();
   await shot(p, '01-pairing');
   await p.getByRole('button', { name: 'Pair device' }).click();
   await p.getByRole('heading', { name: 'Wake Lyra up' }).waitFor();
@@ -126,13 +134,13 @@ try {
   await p.getByLabel('Monthly cap in dollars').fill('5');
   await p.getByLabel('Monthly cap in dollars').press('Enter');
   await p.getByText('Cap set to $5.00 a month').waitFor();
-  await shot(p, '03-admin');
+  await shot(p, '03-setup');
   assert.ok(!(await p.content()).includes(GOOD_MISTRAL), 'key must never reach the page');
-  await p.getByRole('button', { name: 'Back to chat' }).click();
   step('saves both keys and a cap');
 
-  await p.getByRole('heading', { name: /I'm Lyra/ }).waitFor();
   await p.locator('.toast').waitFor({ state: 'hidden', timeout: 8000 });
+  await toChat();
+  await p.getByRole('heading', { name: "hey, it's Lyra" }).waitFor();
   await p.getByRole('button', { name: 'Take a photo' }).waitFor();
   await shot(p, '04-welcome');
   const box = p.getByLabel('Message Lyra');
@@ -176,7 +184,10 @@ try {
 
   await p.getByRole('button', { name: "What's due?" }).click();
   await p.getByText('want a study block for tonight?').waitFor();
+  // The reply arrives as two texts: the list with its intro, then the question.
+  assert.equal(await p.locator('.turn.lyra').last().locator('.bubble').count(), 2);
   await shot(p, '06-chat');
+  step('splits a reply into separate texts');
 
   await p.getByRole('button', { name: /Change model/ }).click();
   const picker = p.getByRole('dialog', { name: 'Choose a texting model' });
@@ -193,6 +204,7 @@ try {
 
   await picker.getByLabel('Search models').fill('ministral');
   await picker.getByRole('button', { name: /Ministral 3 3B/ }).click();
+  await picker.waitFor({ state: 'hidden' });
   await p.getByRole('button', { name: /Current model: Ministral 3 3B/ }).waitFor();
   await p.getByTestId('photo-input').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
   await p.getByText("Ministral 3 3B can't see photos.").waitFor();
@@ -207,82 +219,109 @@ try {
   await shot(p, '10-error');
   step('shows provider errors with a retry');
 
-  await p.getByRole('button', { name: /^Your list/ }).click();
-  const list = p.getByRole('dialog', { name: 'Your list' });
-  await list.getByLabel('New task').fill('Pay parking ticket');
-  const day = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10);
-  await list.getByLabel('Due date').fill(day);
-  await list.getByRole('button', { name: 'Add', exact: true }).click();
-  await list.getByText('Overdue').waitFor();
-  await shot(p, '11-tasks');
-  await list.getByRole('checkbox', { name: 'Pay parking ticket' }).click();
-  await list.getByText('Done (1)').waitFor();
-  await list.getByRole('button', { name: 'Back to chat' }).click();
-  step('adds and completes tasks');
+  await back();
+  await shot(p, '11-today');
+  await tab('List');
+  const adding = p.getByRole('dialog', { name: 'New task' });
+  const addTask = async (title, days, repeat) => {
+    await p.getByRole('button', { name: 'Add task' }).click();
+    await adding.getByLabel('New task').fill(title);
+    await adding.getByLabel('Due date').fill(new Date(Date.now() + days * 864e5).toISOString().slice(0, 10));
+    if (repeat) await adding.getByLabel('Repeat').selectOption(repeat);
+    await adding.getByRole('button', { name: 'Add task' }).click();
+    await adding.waitFor({ state: 'hidden' });
+  };
+  await addTask('Pay parking ticket', -3);
+  await p.getByRole('heading', { name: 'Overdue' }).waitFor();
+  await shot(p, '12-list');
+  await p.getByRole('checkbox', { name: 'Pay parking ticket' }).click();
+  await p.getByText('1 done today').waitFor();
+  await section('Done');
+  await p.getByRole('checkbox', { name: 'Pay parking ticket', checked: true }).waitFor();
+  await section('To do');
+  await p.getByLabel('Search your list').fill('lee');
+  await p.getByRole('checkbox', { name: /Prof\. Lee/ }).waitFor();
+  await p.getByLabel('Search your list').fill('nothing like this');
+  await p.getByText('Nothing matches').waitFor();
+  await p.getByLabel('Search your list').fill('');
+  step('adds, completes and searches tasks');
 
   // Second device: a computer paired by invite, kept in sync live.
-  await p.getByRole('button', { name: 'Admin' }).click();
-  await p.getByRole('tab', { name: 'Devices' }).click();
+  await tab('You');
+  await section('Devices');
   await p.getByRole('button', { name: 'Pair a new device' }).click();
   await p.getByAltText('QR code that pairs a new device').waitFor();
   const link = await p.locator('.link').textContent();
   await p.locator('.invite').scrollIntoViewIfNeeded();
-  await shot(p, '12-invite');
+  await shot(p, '13-invite');
 
   const desktop = await browser.newContext({
-    viewport: { width: 1280, height: 800 }, timezoneId: 'America/New_York',
+    viewport: { width: 1280, height: 800 }, timezoneId: 'America/New_York', colorScheme: 'dark',
     userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Safari/537.36',
   });
   const d = await desktop.newPage();
   watch(d, 'desktop');
   await d.goto(link);
   await d.getByRole('button', { name: 'Pair device' }).click();
-  await d.getByRole('heading', { name: 'Uncooked' }).waitFor();
-  await d.getByText('want a study block for tonight?').waitFor();
+  await d.getByRole('tab', { name: 'Today' }).waitFor();
+  const dChat = d.getByRole('main', { name: 'Chat' });
+  await dChat.getByText('want a study block for tonight?').waitFor();
+  // On a computer the chat sits beside the other screens.
+  assert.equal(await d.getByRole('tab', { name: 'Lyra', exact: true }).count(), 0);
+  assert.equal(await d.getByRole('button', { name: 'Back', exact: true }).count(), 0);
   await p.locator('.invite').waitFor({ state: 'detached' });
-  await p.getByRole('button', { name: 'Back to chat' }).click();
+  await tab('Today');
+  await toChat();
+  // Opening the chat lands on the newest message, even with photos still loading.
+  const atBottom = (page) => page.locator('.feed-scroll').evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2);
+  await waitFor(() => atBottom(p), 'the chat to open at the newest message');
+  await waitFor(() => atBottom(d), 'the computer to show the newest message');
   await d.getByRole('button', { name: /Current model/ }).click();
   await d.getByLabel('Search models').fill('haiku');
   await d.getByRole('button', { name: /Claude Haiku 5.5/ }).click();
+  await d.getByRole('dialog', { name: 'Choose a texting model' }).waitFor({ state: 'hidden' });
   await p.getByRole('button', { name: /Current model: Claude Haiku 5.5/ }).waitFor();
   await d.getByLabel('Message Lyra').fill('sent from the computer');
   await d.getByLabel('Message Lyra').press('Enter');
   await p.getByText('you said: sent from the computer').waitFor();
-  await d.getByText('you said: sent from the computer').waitFor();
-  await shot(d, '13-desktop');
+  await dChat.getByText('you said: sent from the computer').waitFor();
+  await shot(d, '14-desktop');
   await d.getByRole('button', { name: /Current model/ }).click();
-  await shot(d, '14-desktop-models');
+  await shot(d, '15-desktop-models');
   await d.keyboard.press('Escape');
-  await d.getByRole('button', { name: 'Admin' }).click();
-  await shot(d, '15-desktop-admin');
-  await d.keyboard.press('Escape');
+  await d.getByRole('dialog', { name: 'Choose a texting model' }).waitFor({ state: 'hidden' });
+  await d.getByRole('tab', { name: 'You' }).click();
+  await shot(d, '16-desktop-you');
+  await d.emulateMedia({ colorScheme: 'light' });
+  await d.getByRole('tab', { name: 'Today' }).click();
+  await shot(d, '17-desktop-light');
   step('syncs messages and model choice between devices');
 
   // Removing a device signs it out immediately.
-  await p.getByRole('button', { name: 'Admin' }).click();
-  await p.getByRole('tab', { name: 'Devices' }).click();
-  const remove = p.getByRole('button', { name: 'Remove Windows PC' });
-  await remove.click();
+  await back();
+  await tab('You');
+  await section('Devices');
+  await p.getByRole('button', { name: 'Remove Windows PC' }).click();
   await p.getByRole('button', { name: 'Remove?' }).click();
   await d.getByRole('button', { name: 'Pair device' }).waitFor();
   step('removing a device signs it out');
 
-  await p.getByRole('tab', { name: 'Lyra' }).click();
+  await section('Lyra');
   await p.getByRole('button', { name: 'Ring me' }).waitFor();
-  await p.getByRole('button', { name: 'Back to chat' }).click();
 
   // You call Lyra: she greets, hears you, answers out loud.
   await phone.grantPermissions(['microphone', 'notifications'], { origin: base });
   const heardBefore = provider.heard.length;
+  await tab('Today');
   await p.getByRole('button', { name: 'Call Lyra' }).click();
   const onCall = p.getByRole('dialog', { name: 'Call with Lyra' });
   await onCall.getByText('Listening').waitFor({ timeout: 15_000 });
-  await shot(p, '16-call-listening');
+  await shot(p, '18-call-listening');
   await onCall.getByText('You: what is due this week').waitFor({ timeout: 20_000 });
   await onCall.getByText('you said: what is due this week').waitFor();
-  await shot(p, '17-call-answering');
+  await shot(p, '19-call-answering');
   assert.ok(provider.heard.length > heardBefore && provider.heard.at(-1).bytes > 20_000, 'a real recording was uploaded');
-  assert.equal(provider.spoken[0].input, "Hey! What's up?");
+  assert.equal(provider.spoken[0].input, "hey! what's up?");
   await waitFor(() => provider.spoken.some((s) => s.input.includes('you said: what is due this week')), 'spoken reply');
   assert.match(provider.seen.at(-1).body.messages[0].content, /on a voice call/);
   await onCall.getByRole('button', { name: 'Mute' }).click();
@@ -297,14 +336,14 @@ try {
   await ring('your econ quiz');
   const incoming = p.getByRole('alertdialog', { name: 'Lyra is calling' });
   await incoming.getByText('About your econ quiz').waitFor();
-  await shot(p, '18-incoming');
+  await shot(p, '20-incoming');
   await incoming.getByRole('button', { name: 'Answer' }).click();
-  await onCall.getByText("Hey, it's Lyra. I'm calling about your econ quiz.").waitFor();
+  await onCall.getByText("hey, it's Lyra. calling about your econ quiz.").waitFor();
   await onCall.getByRole('button', { name: 'Hang up' }).click();
   await ring('rent');
   await incoming.getByRole('button', { name: 'Decline' }).click();
   await incoming.waitFor({ state: 'detached' });
-  await p.getByText('I was calling about rent.').waitFor();
+  await p.getByRole('button', { name: 'Open chat with Lyra' }).getByText(/i was calling about rent/).waitFor();
   step('rings, answers and declines');
 
   // Tapping Answer on a notification opens the app straight into the call.
@@ -318,85 +357,104 @@ try {
   watch(opened, 'opened');
   await opened.goto(`${base}/#answer=${id}`);
   const picked = opened.getByRole('dialog', { name: 'Call with Lyra' });
-  await picked.getByText("Hey, it's Lyra. I'm calling about the bus.").waitFor();
+  await picked.getByText("hey, it's Lyra. calling about the bus.").waitFor();
   await incoming.waitFor({ state: 'detached' });
   assert.equal(new URL(opened.url()).hash, '');
   await picked.getByRole('button', { name: 'Hang up' }).click();
   await opened.close();
   step('answers from a notification link');
 
-  // The meter, then a lock-in from start to finish.
-  await p.getByRole('button', { name: /Open your list$/ }).first().waitFor();
-  await p.locator('.heat-slot').getByRole('button', { name: 'Lock in' }).click();
-  const picker2 = p.getByRole('dialog', { name: 'Lock in' });
-  await picker2.getByRole('radio', { name: '45 min' }).click();
-  await picker2.getByLabel('What are you working on?').fill('bio notes');
-  await shot(p, '20-lock-in');
-  await picker2.getByRole('button', { name: 'Start 45 minutes' }).click();
+  // A lock-in from start to finish.
+  await p.getByRole('button', { name: 'Lock in', exact: true }).click();
+  const lock = p.getByRole('dialog', { name: 'Lock in', exact: true });
+  await lock.getByRole('radio', { name: '45 min' }).click();
+  await lock.getByLabel('What are you working on?').fill('bio notes');
+  await shot(p, '21-lock-in');
+  await lock.getByRole('button', { name: 'Start 45 minutes' }).click();
   const timer = p.getByRole('dialog', { name: 'Lock-in timer' });
   await timer.getByRole('timer').filter({ hasText: /^4[45]:/ }).waitFor();
   await timer.getByText('bio notes').waitFor();
-  await shot(p, '21-focus');
-  await timer.getByRole('button', { name: 'Back to chat' }).click();
-  const strip = p.locator('.heat-slot').getByRole('button', { name: 'Locked in. Show the timer' });
+  await shot(p, '22-focus');
+  await timer.getByRole('button', { name: 'Hide timer' }).click();
+  const strip = p.getByRole('button', { name: 'Locked in. Show the timer' });
   await strip.waitFor();
-  await shot(p, '22-focus-strip');
+  await shot(p, '23-focus-running');
   await strip.click();
   await timer.getByRole('button', { name: 'End early' }).click();
   await timer.getByRole('button', { name: 'Tap again to end' }).click();
   await timer.waitFor({ state: 'detached' });
-  await p.locator('.heat-slot').getByRole('button', { name: 'Lock in' }).waitFor();
+  await p.getByRole('button', { name: 'Lock in', exact: true }).waitFor();
   step('locks in, shows the timer and ends early');
 
+  await toChat();
   await say('remember that I work Tuesdays until 6');
   await p.getByText('Lyra will remember this').waitFor();
-  await shot(p, '23-memory-card');
-  await p.getByRole('button', { name: 'Admin' }).click();
-  await p.getByRole('tab', { name: 'Lyra' }).click();
+  await shot(p, '24-memory-card');
+  await back();
+  await tab('You');
+  await section('Lyra');
   await p.getByRole('switch', { name: 'Daily rundown call' }).click();
   await p.getByRole('button', { name: 'Skip call: your daily rundown' }).waitFor();
   await p.getByRole('button', { name: 'Forget: I work Tuesdays until 6' }).waitFor();
   await p.getByLabel('Add something Lyra should know').fill('Roommate is Sam');
   await p.getByLabel('Add something Lyra should know').press('Enter');
   await p.getByRole('button', { name: 'Forget: Roommate is Sam' }).waitFor();
-  await shot(p, '24-admin-lyra');
+  await shot(p, '25-you-lyra');
   await p.getByRole('button', { name: 'Forget: Roommate is Sam' }).click();
   await p.getByRole('button', { name: 'Forget?' }).click();
   await p.getByRole('button', { name: 'Forget: Roommate is Sam' }).waitFor({ state: 'detached' });
   await p.getByRole('switch', { name: 'Daily rundown call' }).click();
   await p.getByRole('button', { name: 'Skip call: your daily rundown' }).waitFor({ state: 'detached' });
-  await p.getByRole('button', { name: 'Back to chat' }).click();
   step('remembers things and manages routines');
 
-  await p.getByRole('button', { name: /^Your list/ }).click();
-  await list.getByLabel('New task').fill('Take out trash');
-  await list.getByLabel('Due date').fill(new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10));
-  await list.getByLabel('Repeat').selectOption('weekly');
-  await list.getByRole('button', { name: 'Add', exact: true }).click();
-  await list.locator('.repeats').filter({ hasText: 'Every week' }).waitFor();
-  await shot(p, '25-tasks-repeat');
-  await list.getByRole('checkbox', { name: 'Take out trash', checked: false }).click();
-  await list.getByText('2 done today').waitFor();
-  await list.getByRole('checkbox', { name: 'Take out trash', checked: false }).waitFor();
-  await list.getByRole('button', { name: 'Back to chat' }).click();
+  await tab('List');
+  await addTask('Take out trash', 3, 'weekly');
+  await p.locator('.repeats').filter({ hasText: 'Every week' }).waitFor();
+  await shot(p, '26-list-repeat');
+  await p.getByRole('checkbox', { name: 'Take out trash', checked: false }).click();
+  await p.getByText('2 done today').waitFor();
+  await p.getByRole('checkbox', { name: 'Take out trash', checked: false }).waitFor();
   step('repeats a task and counts wins');
 
+  await toChat();
   await p.getByRole('button', { name: 'Record a voice note' }).click();
   await p.getByRole('button', { name: 'Done talking' }).and(p.locator(':enabled')).waitFor();
   await p.waitForTimeout(2200);
-  await shot(p, '26-voice-note');
+  await shot(p, '27-voice-note');
   await p.getByRole('button', { name: 'Done talking' }).click();
   await waitFor(async () => (await box.inputValue()) === 'what is due this week', 'the transcript');
   await box.fill('');
   step('turns a voice note into text');
 
+  // The Android back button asks the page what to close.
+  const goBack = () => p.evaluate(() => window.uncookedBack());
+  await p.getByRole('button', { name: /Change model/ }).click();
+  await picker.waitFor();
+  assert.equal(await goBack(), true);
+  await picker.waitFor({ state: 'hidden' });
+  assert.equal(await goBack(), true); // out of the chat, back to the list
+  await box.waitFor({ state: 'detached' });
+  await p.getByRole('button', { name: 'Add task' }).waitFor();
+  assert.equal(await goBack(), true); // list to today
+  await p.getByRole('button', { name: 'Call Lyra' }).waitFor();
+  await tab('You');
+  assert.equal(await goBack(), true);
+  await p.getByRole('button', { name: 'Call Lyra' }).waitFor();
+  assert.equal(await goBack(), false);
+  // The browser's own back button leaves the chat too.
+  await toChat();
+  await box.waitFor();
+  await p.goBack();
+  await box.waitFor({ state: 'detached' });
+  step('goes back one thing at a time');
+
   const shortcut = await phone.newPage();
   watch(shortcut, 'shortcut');
   await shortcut.goto(`${base}/?do=focus`);
-  await shortcut.getByRole('dialog', { name: 'Lock in' }).waitFor();
+  await shortcut.getByRole('dialog', { name: 'Lock in', exact: true }).waitFor();
   assert.equal(new URL(shortcut.url()).search, '');
   await shortcut.goto(`${base}/?do=list`);
-  await shortcut.getByRole('dialog', { name: 'Your list' }).waitFor();
+  await shortcut.getByRole('button', { name: 'Add task' }).waitFor();
   await shortcut.close();
   step('opens straight to a home screen shortcut');
 
@@ -427,18 +485,35 @@ try {
   }), 'reminder notification');
   step('shows a reminder notification');
 
-  await p.getByRole('button', { name: 'Admin' }).click();
+  // Light mode follows the phone.
+  await p.emulateMedia({ colorScheme: 'light' });
+  await tab('Today');
+  await shot(p, '28-light-today');
+  await toChat();
+  await shot(p, '29-light-chat');
+  await back();
+  await tab('List');
+  await shot(p, '30-light-list');
+  await p.emulateMedia({ colorScheme: 'dark' });
+
+  await tab('You');
+  await section('Lyra');
   await p.getByRole('button', { name: 'Ring me' }).scrollIntoViewIfNeeded();
-  await shot(p, '19-admin-calls');
-  await p.getByRole('tab', { name: 'Devices' }).click();
+  await shot(p, '31-you-calls');
+  await section('Devices');
   await p.getByRole('button', { name: 'Clear chat' }).click();
   await p.getByRole('button', { name: /Tap again/ }).click();
-  await p.getByRole('button', { name: 'Back to chat' }).click();
-  await p.getByRole('heading', { name: /I'm Lyra/ }).waitFor();
-  await shot(p, '27-welcome-after');
+  await p.getByText('Chat cleared').waitFor();
+  await section('Chat');
   await p.reload();
-  await p.getByRole('heading', { name: /I'm Lyra/ }).waitFor();
-  step('clears the chat and survives a reload');
+  await p.getByRole('heading', { name: "hey, it's Lyra" }).waitFor();
+  await back();
+  await tab('You');
+  await section('Devices');
+  await section('Today');
+  await p.reload();
+  await p.getByRole('button', { name: 'Call Lyra' }).waitFor();
+  step('clears the chat, remembers where to open, and survives a reload');
 
   // The 500 from the fake provider, the removed device's 401s, and Chromium refusing
   // push subscriptions in a test profile are expected.
@@ -447,6 +522,9 @@ try {
   step('no console errors');
   console.log(`\nAll browser checks passed. Screenshots: ${shots}`);
 } catch (error) {
+  // A picture of every open page, so a failure can be looked at.
+  const pages = browser?.contexts().flatMap((c) => c.pages()) ?? [];
+  for (const [i, page] of pages.entries()) await page.screenshot({ path: path.join(shots, `failed-${i}.png`) }).catch(() => {});
   console.error(error);
   console.error('browser problems:', problems);
   console.error('server log:', log);

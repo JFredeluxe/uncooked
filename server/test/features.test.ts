@@ -66,13 +66,13 @@ describe('the spoken rundown', () => {
       NY, now,
     );
     expect(text).toBe(
-      "Morning! It's Tuesday. You've got two things today: Econ quiz at 11 AM and Rent. Parking ticket is overdue. " +
-        'Coming up: Lab report, Friday. What are you tackling first?',
+      "morning! it's Tuesday. you've got two things today: Econ quiz at 11 AM and Rent. Parking ticket is overdue. " +
+        'coming up: Lab report, Friday. what are you tackling first?',
     );
   });
 
   it('says so when there is nothing to do', () => {
-    expect(rundown([], NY, now)).toBe("Morning! It's Tuesday. Nothing is due today. Anything you want to add?");
+    expect(rundown([], NY, now)).toBe("morning! it's Tuesday. nothing is due today. anything you wanna add?");
   });
 });
 
@@ -264,7 +264,7 @@ describe('with a server', () => {
       const [planned] = await upcoming();
       built.calls.tick(planned!.at);
       await call('POST', `/api/calls/${planned!.id}/decline`);
-      expect(await lastText()).toMatch(/Nothing is due today/);
+      expect(await lastText()).toMatch(/nothing is due today/);
     });
 
     it('can be set up just by asking', async () => {
@@ -284,7 +284,7 @@ describe('with a server', () => {
       expect(running).toMatchObject([{ kind: 'focus', reason: 'your lock-in on econ' }]);
       built.calls.tick(running[0]!.at);
       const answered = (await call('POST', `/api/calls/${running[0]!.id}/answer`)).json();
-      expect(answered.opening).toBe("Time's up! You locked in for 45 minutes on econ. How did it go?");
+      expect(answered.opening).toBe("time's up! you locked in for 45 minutes on econ. how'd it go?");
     });
 
     it('can be called off', async () => {

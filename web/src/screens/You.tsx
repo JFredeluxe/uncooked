@@ -1,14 +1,17 @@
+// Everything about you and your setup: routines, memories, keys, devices.
+import { Button, NavigationBar, SegmentedControl, Switch } from '@onlymoein/liquidglass';
 import QRCode from 'qrcode';
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { android, type RingState } from '../android.ts';
 import { api, errorText } from '../api.ts';
 import { alertsAllowed, alertsSupported, enableAlerts } from '../call/alerts.ts';
+import { ConfirmButton, Pane, RouteBadge, useToast } from '../components/ui.tsx';
 import { dayName, dueLabel, timeZone } from '../format.ts';
+import { saveStartScreen, startScreen, type StartOn } from '../hooks.ts';
 import { Icon } from '../icons.tsx';
 import { installer, isInstalled } from '../install.ts';
 import type { Call, Catalog, Device, Keys, Memory, Route, Routines, Spend } from '../types.ts';
 import { VERSION_LABEL } from '../version.ts';
-import { ConfirmButton, Modal, RouteBadge, useToast } from './ui.tsx';
 
 const PROVIDERS: { route: Route; name: string }[] = [
   { route: 'mistral', name: 'Mistral' },
@@ -110,7 +113,7 @@ function Models({ catalog, reload }: { catalog: Catalog | null; reload: () => Pr
   };
 
   return (
-    <ul className="panel">
+    <Pane><ul>
       <li className="row">
         <span className="grow">
           {count} models available
@@ -147,7 +150,7 @@ function Models({ catalog, reload }: { catalog: Catalog | null; reload: () => Pr
           </div>
         </form>
       </li>
-    </ul>
+    </ul></Pane>
   );
 }
 
@@ -169,7 +172,7 @@ function Spending({ spend }: { spend: Spend }) {
   };
 
   return (
-    <ul className="panel">
+    <Pane><ul>
       <li className="row">
         <span className="grow">This month</span>
         <span>about ${spend.spent.toFixed(spend.spent > 0 && spend.spent < 1 ? 4 : 2)}</span>
@@ -181,7 +184,7 @@ function Spending({ spend }: { spend: Spend }) {
           <button className="pill" disabled={!valid || parsed === spend.cap}>Save</button>
         </form>
       </li>
-    </ul>
+    </ul></Pane>
   );
 }
 
@@ -216,7 +219,7 @@ function Devices({ revision }: { revision: number }) {
   const create = async () => {
     try {
       const next = await api<Omit<Invite, 'qr'>>('POST', '/api/devices/invite');
-      const qr = await QRCode.toDataURL(next.url, { margin: 2, width: 360, color: { dark: '#121020', light: '#ffffff' } });
+      const qr = await QRCode.toDataURL(next.url, { margin: 2, width: 360, color: { dark: '#1c1638', light: '#ffffff' } });
       setInvite({ ...next, qr });
     } catch (error) {
       toast(errorText(error));
@@ -234,7 +237,7 @@ function Devices({ revision }: { revision: number }) {
 
   return (
     <>
-      <ul className="panel">
+      <Pane><ul>
         {devices.map((device) => (
           <li className="row" key={device.id}>
             <span className="grow">
@@ -254,9 +257,9 @@ function Devices({ revision }: { revision: number }) {
             </ConfirmButton>
           </li>
         ))}
-      </ul>
+      </ul></Pane>
       {invite ? (
-        <div className="invite panel">
+        <Pane className="invite">
           <p>On your other device, scan this or open the link.</p>
           <img src={invite.qr} width="180" height="180" alt="QR code that pairs a new device" />
           <p className="big-code">{invite.code}</p>
@@ -266,19 +269,11 @@ function Devices({ revision }: { revision: number }) {
             <button type="button" className="pill" onClick={copy}>Copy link</button>
             <button type="button" className="pill" onClick={() => setInvite(null)}>Done</button>
           </div>
-        </div>
+        </Pane>
       ) : (
-        <button type="button" className="primary" onClick={create}>Pair a new device</button>
+        <Button variant="filled" size="large" onClick={create}>Pair a new device</Button>
       )}
     </>
-  );
-}
-
-function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: (on: boolean) => void }) {
-  return (
-    <button type="button" className="switch" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}>
-      <i aria-hidden="true" />
-    </button>
   );
 }
 
@@ -303,24 +298,24 @@ function RoutineRows({ routines }: { routines: Routines }) {
   };
 
   return (
-    <ul className="panel">
-      <li className="row">
+    <Pane><ul>
+      <li className="row daily">
         <span className="grow">
           Daily rundown call
           <span className="small muted block">Lyra rings and tells you what's due.</span>
         </span>
+        <Switch checked={dailyCall.on} aria-label="Daily rundown call" onCheckedChange={(on) => void save({ dailyCall: { on, time: time || dailyCall.time } })} />
         <input
           type="time" className="time" value={time} aria-label="Time of the daily call"
           onChange={(e) => setTime(e.target.value)} onBlur={saveTime} onKeyDown={(e) => e.key === 'Enter' && saveTime()}
         />
-        <Switch on={dailyCall.on} label="Daily rundown call" onChange={(on) => void save({ dailyCall: { on, time: time || dailyCall.time } })} />
       </li>
       <li className="row">
         <span className="grow">
           Reminders
           <span className="small muted block">A text and a buzz before things are due.</span>
         </span>
-        <Switch on={reminders.on} label="Reminders" onChange={(on) => void save({ reminders: { ...reminders, on } })} />
+        <Switch checked={reminders.on} aria-label="Reminders" onCheckedChange={(on) => void save({ reminders: { ...reminders, on } })} />
       </li>
       {reminders.on && (
         <li className="row">
@@ -330,7 +325,7 @@ function RoutineRows({ routines }: { routines: Routines }) {
           </select>
         </li>
       )}
-    </ul>
+    </ul></Pane>
   );
 }
 
@@ -347,7 +342,7 @@ function Memories({ memories }: { memories: Memory[] }) {
     }
   };
   return (
-    <ul className="panel">
+    <Pane><ul>
       {memories.length === 0 && (
         <li className="row muted">Nothing yet. Tell her about your classes, work hours or people and she'll keep it.</li>
       )}
@@ -355,7 +350,7 @@ function Memories({ memories }: { memories: Memory[] }) {
         <li className="row" key={memory.id}>
           <span className="grow wrap">{memory.text}</span>
           <ConfirmButton
-            className="icon-button quiet" label={`Forget: ${memory.text}`} confirm="Forget?"
+            className="quiet-button" label={`Forget: ${memory.text}`} confirm="Forget?"
             onConfirm={() => void api('DELETE', `/api/memories/${memory.id}`).catch((e) => toast(errorText(e)))}
           >
             <Icon name="trash" size={16} />
@@ -366,12 +361,12 @@ function Memories({ memories }: { memories: Memory[] }) {
         <form className="memory-form" onSubmit={add}>
           <input
             value={text} onChange={(e) => setText(e.target.value)} maxLength={200}
-            placeholder="Add something she should know" aria-label="Add something Lyra should know"
+            placeholder="Something to remember" aria-label="Add something Lyra should know"
           />
           <button className="pill" disabled={text.trim().length < 3}>Add</button>
         </form>
       </li>
-    </ul>
+    </ul></Pane>
   );
 }
 
@@ -433,7 +428,7 @@ function Calls({ pushKey, upcoming }: { pushKey: string; upcoming: Call[] }) {
     );
 
   return (
-    <ul className="panel">
+    <Pane><ul>
       {android ? <PhoneRing /> : <li className="row">
         <span className="grow">
           Alerts on this device
@@ -468,7 +463,7 @@ function Calls({ pushKey, upcoming }: { pushKey: string; upcoming: Call[] }) {
           </button>
         </li>
       ))}
-    </ul>
+    </ul></Pane>
   );
 }
 
@@ -477,23 +472,23 @@ function Install() {
   if (android) {
     return (
       <section>
-        <h3 className="section-title">This phone</h3>
-        <ul className="panel">
+        <h2>This phone</h2>
+        <Pane><ul>
           <li className="row">
             <span className="grow">Server<span className="small muted block">{location.host}</span></span>
             <button type="button" className="pill" onClick={() => android!.changeServer()}>Change</button>
           </li>
-        </ul>
+        </ul></Pane>
       </section>
     );
   }
   if (isInstalled()) return null;
   return (
     <section>
-      <h3 className="section-title">Install the app</h3>
-      <div className="panel install">
+      <h2>Install the app</h2>
+      <Pane className="install">
         {available ? (
-          <button type="button" className="primary" onClick={() => void installer.install()}>Install Uncooked</button>
+          <Button variant="filled" onClick={() => void installer.install()}>Install Uncooked</Button>
         ) : (
           <>
             <p><strong>Mac:</strong> in Safari, open the File menu and choose Add to Dock.</p>
@@ -501,7 +496,7 @@ function Install() {
             <p><strong>Android:</strong> in Chrome, open the menu and choose Add to Home screen.</p>
           </>
         )}
-      </div>
+      </Pane>
     </section>
   );
 }
@@ -511,8 +506,8 @@ function Backup() {
   if (android) return null;
   return (
     <section>
-      <h3 className="section-title">Backup</h3>
-      <ul className="panel">
+      <h2>Backup</h2>
+      <Pane><ul>
         <li className="row">
           <span className="grow">
             Your chat, list and memories
@@ -522,21 +517,39 @@ function Backup() {
             <Icon name="download" size={14} /> Save
           </a>
         </li>
-      </ul>
+      </ul></Pane>
     </section>
   );
 }
 
 const TABS = [
-  { id: 'lyra', name: 'Lyra' },
-  { id: 'setup', name: 'Setup' },
-  { id: 'devices', name: 'Devices' },
-] as const;
-type Tab = (typeof TABS)[number]['id'];
+  { value: 'lyra', label: 'Lyra' },
+  { value: 'setup', label: 'Setup' },
+  { value: 'devices', label: 'Devices' },
+];
+export type YouTab = 'lyra' | 'setup' | 'devices';
+
+function OpensOn() {
+  const [value, setValue] = useState<StartOn>(startScreen);
+  return (
+    <section>
+      <h2>Open the app to</h2>
+      <SegmentedControl
+        aria-label="Open the app to" value={value}
+        items={[{ value: 'today', label: 'Today' }, { value: 'chat', label: 'Chat' }]}
+        onValueChange={(next) => {
+          setValue(next as StartOn);
+          saveStartScreen(next as StartOn);
+        }}
+      />
+      <p className="small muted note">Just for this device.</p>
+    </section>
+  );
+}
 
 interface Props {
-  open: boolean;
-  onClose: () => void;
+  tab: YouTab;
+  onTab: (tab: YouTab) => void;
   keys: Keys;
   spend: Spend;
   catalog: Catalog | null;
@@ -548,16 +561,10 @@ interface Props {
   routines: Routines;
 }
 
-export function AdminSheet({
-  open, onClose, keys, spend, catalog, reloadCatalog, devicesRevision, pushKey, upcomingCalls, memories, routines,
+export function You({
+  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, pushKey, upcomingCalls, memories, routines,
 }: Props) {
   const toast = useToast();
-  // Without a key there is only one thing worth doing here. Decided on opening,
-  // so adding that key doesn't whisk you to another tab.
-  const first: Tab = keys.mistral || keys.openrouter ? 'lyra' : 'setup';
-  const [picked, setPicked] = useState<Tab | null>(null);
-  const tab = picked ?? first;
-  useEffect(() => setPicked(open ? first : null), [open]);
   const clear = () =>
     api('DELETE', '/api/messages').then(
       () => toast('Chat cleared'),
@@ -565,29 +572,22 @@ export function AdminSheet({
     );
 
   return (
-    <Modal open={open} onClose={onClose} label="Admin" className="sheet">
-      <header className="sheet-head">
-        <button type="button" className="icon-button" aria-label="Back to chat" onClick={onClose}><Icon name="back" /></button>
-        <h2>Admin</h2>
-      </header>
-      <div className="tabs segments" role="tablist" aria-label="Admin sections">
-        {TABS.map(({ id, name }) => (
-          <button type="button" key={id} role="tab" aria-selected={tab === id} onClick={() => setPicked(id)}>{name}</button>
-        ))}
-      </div>
-      <div className="sheet-body" role="tabpanel">
+    <div className="screen">
+      <NavigationBar title="You" />
+      <div className="screen-body">
+        <SegmentedControl aria-label="Settings sections" items={TABS} value={tab} onValueChange={(next) => onTab(next as YouTab)} />
         {tab === 'lyra' && (
           <>
             <section>
-              <h3 className="section-title">Routines</h3>
+              <h2>Routines</h2>
               <RoutineRows routines={routines} />
             </section>
             <section>
-              <h3 className="section-title">What Lyra remembers</h3>
+              <h2>What Lyra remembers</h2>
               <Memories memories={memories} />
             </section>
             <section>
-              <h3 className="section-title">Calls</h3>
+              <h2>Calls</h2>
               <Calls pushKey={pushKey} upcoming={upcomingCalls} />
               <p className="small muted note">Calls and voice notes use your Mistral key, or OpenRouter without one.</p>
             </section>
@@ -596,18 +596,18 @@ export function AdminSheet({
         {tab === 'setup' && (
           <>
             <section>
-              <h3 className="section-title">API keys</h3>
-              <ul className="panel">
+              <h2>API keys</h2>
+              <Pane><ul>
                 {PROVIDERS.map((p) => <KeyRow key={p.route} {...p} saved={keys[p.route]} />)}
-              </ul>
+              </ul></Pane>
               <p className="small muted note">Keys are encrypted on your server and are never sent back to a device.</p>
             </section>
             <section>
-              <h3 className="section-title">Models</h3>
+              <h2>Models</h2>
               <Models catalog={catalog} reload={reloadCatalog} />
             </section>
             <section>
-              <h3 className="section-title">Spending</h3>
+              <h2>Spending</h2>
               <Spending spend={spend} />
               <p className="small muted note">An estimate. Your provider's dashboard has the real bill.</p>
             </section>
@@ -616,14 +616,15 @@ export function AdminSheet({
         {tab === 'devices' && (
           <>
             <section>
-              <h3 className="section-title">Synced devices</h3>
+              <h2>Synced devices</h2>
               <Devices revision={devicesRevision} />
             </section>
+            <OpensOn />
             <Install />
             <Backup />
             <section>
-              <h3 className="section-title">Chat history</h3>
-              <ConfirmButton className="danger" confirm="Tap again to delete every message and photo" onConfirm={clear}>
+              <h2>Chat history</h2>
+              <ConfirmButton className="danger-button" confirm="Tap again to delete every message and photo" onConfirm={clear}>
                 Clear chat
               </ConfirmButton>
               <p className="small muted note">Your list and what Lyra remembers stay.</p>
@@ -632,6 +633,6 @@ export function AdminSheet({
         )}
         <p className="small muted center">Uncooked {VERSION_LABEL}</p>
       </div>
-    </Modal>
+    </div>
   );
 }

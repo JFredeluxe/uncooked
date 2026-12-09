@@ -177,7 +177,7 @@ export function runTool(store: Store, name: string, rawArgs: string): { result: 
       const { fact } = parsed.data as z.infer<typeof SCHEMAS.remember.params>;
       if (SECRET.test(fact)) return { result: { error: 'Not saved: passwords and card or ID numbers are never stored.' } };
       const saved = store.addMemory(fact);
-      if (!saved) return { result: { error: 'Memory is full. Ask them to clear some in Admin.' } };
+      if (!saved) return { result: { error: 'Memory is full. Ask them to clear some under You, then Lyra.' } };
       if (!saved.fresh) return { result: { ok: true, note: 'You already knew that.' } };
       return {
         result: { ok: true, id: saved.memory.id },

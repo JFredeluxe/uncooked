@@ -94,13 +94,13 @@ export class ChatEngine {
     };
 
     try {
-      if (!model) throw new ProviderError('Add your Mistral or OpenRouter key in Admin to wake me up.');
+      if (!model) throw new ProviderError('Add your Mistral or OpenRouter key under You, then Setup, to wake me up.');
       const cap = this.store.getSetting<number | null>('spendCap', null);
       if (cap !== null && this.store.spent() >= cap) {
-        throw new ProviderError(`You hit your $${cap.toFixed(2)} monthly cap. Raise it in Admin to keep chatting.`);
+        throw new ProviderError(`You hit your $${cap.toFixed(2)} monthly cap. Raise it under You, then Setup, to keep chatting.`);
       }
       const apiKey = this.store.getKey(model.route);
-      if (!apiKey) throw new ProviderError('That model\'s API key is missing. Check Admin.');
+      if (!apiKey) throw new ProviderError('That model\'s API key is missing. Check You, then Setup.');
 
       const messages = await this.context(model, upToSeq);
       const baseUrl = model.route === 'mistral' ? this.config.mistralBaseUrl : this.config.openrouterBaseUrl;

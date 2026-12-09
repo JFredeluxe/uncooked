@@ -124,7 +124,7 @@ describe('calls from Lyra', () => {
     const id = await ringNow();
     expect((await state()).ringing).toMatchObject({ id, status: 'ringing' });
     const answered = await call('POST', `/api/calls/${id}/answer`);
-    expect(answered.json().opening).toBe("Hey, it's Lyra. I'm calling about your quiz.");
+    expect(answered.json().opening).toBe("hey, it's Lyra. calling about your quiz.");
     expect((await call('POST', `/api/calls/${id}/answer`)).statusCode).toBe(409);
     expect((await state()).ringing).toBeNull();
     expect((await state()).messages.at(-1).text).toMatch(/calling about your quiz/);
@@ -136,14 +136,14 @@ describe('calls from Lyra', () => {
     await ringNow();
     await wait(300);
     expect((await state()).ringing).toBeNull();
-    expect((await state()).messages.at(-1).text).toMatch(/I tried calling you about your quiz/);
+    expect((await state()).messages.at(-1).text).toMatch(/tried calling you about your quiz/);
     expect(pushed.map((p) => p.type)).toEqual(['ring', 'missed']);
   });
 
   it('can be declined', async () => {
     const id = await ringNow();
     expect((await call('POST', `/api/calls/${id}/decline`)).statusCode).toBe(200);
-    expect((await state()).messages.at(-1).text).toMatch(/you were busy/);
+    expect((await state()).messages.at(-1).text).toMatch(/was calling about/);
   });
 
   it('forgets a push subscription the browser has dropped', async () => {

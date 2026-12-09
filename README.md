@@ -1,15 +1,20 @@
-# Uncooked 1.0
+# Uncooked 2.0
 
 Your own assistant, **Lyra**, in a texting-style app. One private server, synced
 across your devices, no accounts. Runs on your own Mistral and/or OpenRouter keys.
 
 ## What works
 
-- Texting with replies that stream in, on Android, Mac and Windows
+- Texting with replies that stream in, on Android, Mac and Windows. Lyra writes
+  like she's texting: short, casual, a few messages in a row
+- Light and dark, following your device, with liquid glass over a purple sky
+- **Today**, **Lyra**, **List** and **You** screens. Open to Today or straight to
+  the chat (**You → Devices → Open the app to**)
 - Photos: attach, paste, drag in or snap one (syllabus, bill, flyer, screenshot)
 - A task list Lyra fills in from your texts and photos, with undo
 - Model picker grouped by company, cheapest first, Mistral key on top
-- Admin: API keys, custom model IDs, monthly spending cap, paired devices
+- Settings under **You**: API keys, custom model IDs, monthly spending cap,
+  paired devices
 - Live sync between every paired device
 - Voice calls: tap the phone icon and talk to Lyra
 - Lyra calls you: ask her ("call me at 6 about the quiz") and she rings
@@ -17,22 +22,22 @@ across your devices, no accounts. Runs on your own Mistral and/or OpenRouter key
 - **Lock in:** a focus timer that ends with a call ("lock me in for 25 min")
 - **Morning rundown:** a daily call with what's due ("call me every morning at 8")
 - **Reminders** before deadlines, and **repeating tasks** ("rent on the 1st, every month")
-- **Memory:** "remember I have class Tuesdays". See and delete it in Admin
+- **Memory:** "remember I have class Tuesdays". See and delete it under **You → Lyra**
 - Voice notes: tap the mic by the message box
-- Backup: **Admin → Devices** downloads your data (API keys are left out)
+- Backup: **You → Devices** downloads your data (API keys are left out)
 
 ## Calls
 
 Calls use your Mistral key (Voxtral) to hear and speak, or OpenRouter if that is
 the only key you have. Each call costs a little; it counts toward your cap.
 
-- **You call Lyra:** tap the phone at the top. Talk, pause, and she answers.
-  Tap the orb to send without waiting. Headphones help in noisy places.
+- **You call Lyra:** tap the phone button. Talk, pause, and she answers.
+  Tap her star mark to send without waiting. Headphones help in noisy places.
 - **Lyra calls you:** ask her in chat. With the app open you get a ringing call
   screen. With it closed, the [Android app](#the-android-app) rings full screen
   with your ringtone; a browser install shows a buzzing notification with
   **Answer** and **Decline**.
-- Turn it on first, on each device: **Admin → Lyra → Calls**. **Ring me** tests it.
+- Turn it on first, on each device: **You → Lyra → Calls**. **Ring me** tests it.
 
 Calls need the app opened over **https** (any option below), or on
 `localhost`. Your server has to be running at the time of the call.
@@ -43,13 +48,13 @@ Android 8.1 or newer. It talks to your own server, so that has to be running and
 reachable from the phone.
 
 1. On the phone, download the newest build:
-   [Uncooked-1.0.0-apk.zip](https://nightly.link/JFredeluxe/uncooked/workflows/android/main/Uncooked-1.0.0-apk.zip)
+   [Uncooked-2.0.0-apk.zip](https://nightly.link/JFredeluxe/uncooked/workflows/android/main/Uncooked-2.0.0-apk.zip)
    (via [nightly.link](https://nightly.link), a third-party service, so no GitHub
    sign-in). Or sign in to GitHub and take it from **Actions → Android**, under
    **Artifacts**.
 2. Open the zip, tap the `.apk`, and allow installing from that app when asked.
 3. Type your server's address, or paste a pairing link from
-   **Admin → Devices → Pair a new device**.
+   **You → Devices → Pair a new device**.
 4. Say **Turn on** when it offers to let Lyra call, and allow what Android asks.
 
 The app also adds **Send to Lyra** to the share menu (it fills the message box
@@ -81,7 +86,7 @@ npm start
 ```
 
 Open <http://localhost:8787>, enter the setup code the terminal prints, then add
-your key under **Admin**. Never put API keys in a file in this folder.
+your key under **You → Setup**. Never put API keys in a file in this folder.
 
 `localhost` only works on that computer. For your phone and other devices, pick
 one of the options below.
@@ -114,7 +119,7 @@ Keys). Never paste the secret key anywhere but your host's settings.
 7. When it is running, open the `https://….code.run` address at the top of the
    page. If something is set up wrong, the page says what.
 8. Find the setup code in the service's **Logs**, enter it in the app, then add
-   your Mistral or OpenRouter key under **Admin**.
+   your Mistral or OpenRouter key under **You → Setup**.
 
 ### Render (no card, but it sleeps)
 
@@ -183,9 +188,15 @@ You need a Linux server with Docker, and a domain pointed at it.
 | Mac     | Safari → File → **Add to Dock** (macOS Sonoma or newer), or Chrome → Install. No DMG |
 | Windows | Edge or Chrome → install icon in the address bar |
 
+## The glass
+
+The liquid glass is [liquidglass](https://www.npmjs.com/package/@onlymoein/liquidglass)
+(MIT). Chrome, Edge and the Android app bend what is behind it; other browsers
+show a plain blur.
+
 ## Add another device
 
-On a paired device: **Admin → Devices → Pair a new device**, then scan the code or open the
+On a paired device: **You → Devices → Pair a new device**, then scan the code or open the
 link. Codes work once and last 10 minutes.
 
 Locked out of every device? On the server run `npm run pair`

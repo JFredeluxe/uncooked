@@ -1,6 +1,7 @@
+import { Button } from '@onlymoein/liquidglass';
 import { useEffect, useRef, useState } from 'react';
 import { api, errorText } from '../api.ts';
-import { Orb } from '../components/ui.tsx';
+import { LyraMark, Sky } from '../components/ui.tsx';
 import { Icon } from '../icons.tsx';
 import type { Lyra } from '../useLyra.ts';
 import { Mic, play } from './audio.ts';
@@ -34,7 +35,7 @@ async function voiceOf(text: string, signal: AbortSignal): Promise<ArrayBuffer> 
 
 const clockTime = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
-export function CallScreen({ lyra, opening, onEnd }: { lyra: Lyra; opening: string; onEnd: () => void }) {
+export function CallScreen({ lyra, opening, heat, onEnd }: { lyra: Lyra; opening: string; heat: number; onEnd: () => void }) {
   const [phase, setPhase] = useState<Phase>('connecting');
   const [heard, setHeard] = useState('');
   const [said, setSaid] = useState('');
@@ -142,38 +143,43 @@ export function CallScreen({ lyra, opening, onEnd }: { lyra: Lyra; opening: stri
   };
 
   return (
-    <div className="call-screen" role="dialog" aria-modal="true" aria-label="Call with Lyra">
-      <header>
-        <h2>Lyra</h2>
-        <span className="muted">{clockTime(seconds)}</span>
-      </header>
-      <div className={`call-orb ${phase}`} ref={orb}>
-        <button type="button" aria-label="Send what you said now" onClick={() => mic.current?.sendNow()} disabled={phase !== 'listening'}>
-          <Orb size={150} />
-        </button>
+    <>
+      <Sky heat={heat} />
+      <div className="full-screen" role="dialog" aria-modal="true" aria-label="Call with Lyra">
+        <header>
+          <h2>Lyra</h2>
+          <span className="muted">{clockTime(seconds)}</span>
+        </header>
+        <div className={`call-mark ${phase}`} ref={orb}>
+          <button type="button" aria-label="Send what you said now" onClick={() => mic.current?.sendNow()} disabled={phase !== 'listening'}>
+            <LyraMark size={168} heat={heat} />
+          </button>
+        </div>
+        <p className="call-phase" role="status">{muted && phase === 'listening' ? 'Muted' : LABELS[phase]}</p>
+        <div className="captions">
+          {phase === 'problem' ? (
+            <>
+              <p className="error">{problem}</p>
+              <Button onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+            </>
+          ) : (
+            <>
+              {heard && <p className="muted">You: {heard}</p>}
+              {said && <p>{said}</p>}
+            </>
+          )}
+        </div>
+        <div className="call-buttons">
+          <Button
+            className={muted ? 'round on' : 'round'} aria-pressed={muted} onClick={toggleMute} aria-label="Mute"
+            icon={<Icon name={muted ? 'micOff' : 'mic'} size={26} />}
+          />
+          <Button
+            className="round hang-up" variant="filled" tint="#e5484d" onClick={onEnd} aria-label="Hang up"
+            icon={<Icon name="phone" size={28} />}
+          />
+        </div>
       </div>
-      <p className="call-phase" role="status">{muted && phase === 'listening' ? 'Muted' : LABELS[phase]}</p>
-      <div className="captions">
-        {phase === 'problem' ? (
-          <>
-            <p className="error">{problem}</p>
-            <button type="button" className="pill" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
-          </>
-        ) : (
-          <>
-            {heard && <p className="muted">You: {heard}</p>}
-            {said && <p>{said}</p>}
-          </>
-        )}
-      </div>
-      <div className="call-buttons">
-        <button type="button" className={muted ? 'round on' : 'round'} aria-pressed={muted} onClick={toggleMute} aria-label="Mute">
-          <Icon name={muted ? 'micOff' : 'mic'} size={24} />
-        </button>
-        <button type="button" className="round hang-up" onClick={onEnd} aria-label="Hang up">
-          <Icon name="phone" size={26} />
-        </button>
-      </div>
-    </div>
+    </>
   );
 }

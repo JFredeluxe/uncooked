@@ -1,41 +1,40 @@
 // Small pieces used all over the app.
+import { Glass, Sheet } from '@onlymoein/liquidglass';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Logos, Route } from '../types.ts';
 
-/** Lyra. Her colour warms up as your deadlines close in. */
-export const Orb = ({ size, heat }: { size: number; heat?: number }) => (
-  <span className="orb" data-heat={heat} aria-hidden="true" style={{ width: size, height: size }} />
-);
+// Lyra is a real constellation: bright Vega, with a small slanted box under it.
+const STARS: [number, number, number][] = [
+  [63, 17, 6.2], [81, 27, 3], [57, 40, 3.4], [38, 49, 3.2], [24, 83, 3.8], [44, 75, 3.4],
+];
+const THREADS = 'M63 17L81 27 57 40 63 17M57 40L38 49 24 83 44 75 57 40';
 
-const Streak = ({ glow, line, width }: { glow: string; line: string; width: number }) => (
-  <>
-    <path className="glow" d={glow} stroke="url(#streak)" strokeWidth={width} />
-    <path d={line} stroke="url(#streak)" strokeWidth="1.3" />
-  </>
-);
-
-export function Background() {
+export function Constellation({ className }: { className?: string }) {
   return (
-    <div className="backdrop" aria-hidden="true">
-      <span className="blob top" />
-      <span className="blob bottom" />
-      <svg width="0" height="0">
-        <defs>
-          <linearGradient id="streak" x1="0" y1="1" x2="1" y2="0">
-            <stop offset="0" stopColor="#7C3AED" stopOpacity="0" />
-            <stop offset="0.6" stopColor="#A56BFF" />
-            <stop offset="1" stopColor="#7C3AED" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-      </svg>
-      <svg className="tall" viewBox="0 0 390 844" preserveAspectRatio="xMidYMid slice" fill="none">
-        <Streak glow="M130 110C200 56 262 18 345 -10" line="M160 84C212 44 262 18 308 -2" width={22} />
-        <Streak glow="M230 790C320 772 385 715 420 625" line="M248 768C320 752 374 710 408 638" width={30} />
-      </svg>
-      <svg className="wide" viewBox="0 0 1280 800" preserveAspectRatio="xMidYMid slice" fill="none">
-        <Streak glow="M520 190C730 80 900 30 1100 -20" line="M600 140C760 70 900 30 1040 -4" width={44} />
-        <Streak glow="M800 830C1060 800 1220 680 1320 480" line="M840 810C1060 780 1200 660 1290 500" width={56} />
-      </svg>
+    <svg className={className} viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+      <path d={THREADS} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" opacity="0.55" />
+      {STARS.map(([x, y, r], index) => <circle key={index} className="star" cx={x} cy={y} r={r} fill="currentColor" />)}
+    </svg>
+  );
+}
+
+/** Lyra's picture. It warms up as your deadlines close in. */
+export const LyraMark = ({ size, heat }: { size: number; heat?: number }) => (
+  <span className="mark" data-heat={heat} aria-hidden="true" style={{ width: size, height: size }}>
+    <Constellation />
+  </span>
+);
+
+/** The sky behind the glass. Its colours run hotter the more cooked you are. */
+export function Sky({ heat = 0 }: { heat?: number }) {
+  return (
+    // Firefox can only bend what is marked as the backdrop.
+    <div className="sky" data-heat={heat} data-liquidglass-backdrop="" aria-hidden="true">
+      <i className="cloud one" />
+      <i className="cloud two" />
+      <i className="cloud three" />
+      <i className="ribbon" />
+      <Constellation className="sky-lyra" />
     </div>
   );
 }
@@ -53,6 +52,68 @@ export function RouteBadge({ route }: { route: Route }) {
     <span className={`badge ${route}`} role="img" aria-label={label}>
       {route === 'mistral' ? 'M' : 'OR'}
     </span>
+  );
+}
+
+/** One pane of glass holding a few rows. */
+export const Pane = ({ className, children }: { className?: string; children: ReactNode }) => (
+  <Glass className={className ? `pane ${className}` : 'pane'}>{children}</Glass>
+);
+
+/** A sheet of glass that rises from the bottom. */
+export function BottomSheet({ open, onClose, label, tall, className, children }: {
+  open: boolean; onClose: () => void; label: string; tall?: boolean; className?: string; children: ReactNode;
+}) {
+  // What's inside stays until the sheet has slid away.
+  const [mounted, setMounted] = useState(open);
+  useEffect(() => {
+    if (open) return setMounted(true);
+    const timer = window.setTimeout(() => setMounted(false), 450);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+  // The library gets stuck open if it is closed within its first few frames (a
+  // quick back press on a slow phone), so such a close waits until it has started.
+  const [shown, setShown] = useState(open);
+  const started = useRef(true);
+  const wanted = useRef(open);
+  wanted.current = open;
+  useEffect(() => {
+    if (open) setShown(true);
+    else if (started.current) setShown(false);
+  }, [open]);
+  useEffect(() => {
+    if (!shown) return;
+    started.current = false;
+    let left = 5;
+    let frame = requestAnimationFrame(function wait() {
+      if (--left > 0) {
+        frame = requestAnimationFrame(wait);
+        return;
+      }
+      started.current = true;
+      if (!wanted.current) setShown(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [shown]);
+  const latest = useRef(onClose);
+  latest.current = onClose;
+  // Closed from outside (an older Android app's back button does this).
+  useEffect(() => {
+    if (!open) return;
+    const closed = (event: Event) => {
+      if ((event.target as Element).classList?.contains('uc-sheet')) latest.current();
+    };
+    document.addEventListener('close', closed, true);
+    return () => document.removeEventListener('close', closed, true);
+  }, [open]);
+
+  return (
+    <Sheet
+      open={shown} onOpenChange={(next) => !next && latest.current()} detents={tall ? ['large'] : ['medium', 'large']}
+      aria-label={label} className="uc-sheet"
+    >
+      {mounted ? <div className={className ? `sheet-body ${className}` : 'sheet-body'}>{children}</div> : null}
+    </Sheet>
   );
 }
 

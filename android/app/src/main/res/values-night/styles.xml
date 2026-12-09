@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0D0A1F</color>
+    <color name="sky_top">#46299F</color>
+    <color name="sky_middle">#1B1342</color>
+    <color name="sky_low">#2E1C6E</color>
+    <color name="text">#F7F5FF</color>
+    <color name="muted">#BDB5DC</color>
+    <color name="glass">#1AFFFFFF</color>
+    <color name="glass_edge">#33FFFFFF</color>
+    <color name="accent">#7B4DFF</color>
+    <color name="star">#59FFFFFF</color>
+    <color name="error">#FF8189</color>
+    <color name="ripple">#40FFFFFF</color>
+
+    <style name="Theme.Uncooked" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+</resources>

@@ -12,6 +12,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
@@ -74,13 +75,16 @@ public class MainActivity extends Activity {
     private PermissionRequest micRequest;
     private ValueCallback<Uri[]> fileCallback;
     private Uri cameraUri;
+    /** Light or dark, as this screen was drawn. */
+    private int night;
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        night = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         Calls.createChannels(this);
         root = new FrameLayout(this);
-        root.setBackgroundColor(Ui.INK);
+        root.setBackgroundColor(Ui.bg(this));
         root.setOnApplyWindowInsetsListener(this::pad);
         setContentView(root);
         applyTestSetup(getIntent());
@@ -90,6 +94,21 @@ public class MainActivity extends Activity {
         String answer = takeAnswer(getIntent());
         if (Server.url(this) == null) showSetup(null);
         else showApp(answer == null ? "/" : "/#answer=" + answer);
+    }
+
+    /** The phone switched between light and dark. Redraw, unless that would cut off something in progress. */
+    @Override
+    public void onConfigurationChanged(Configuration now) {
+        super.onConfigurationChanged(now);
+        if ((now.uiMode & Configuration.UI_MODE_NIGHT_MASK) == night) return;
+        if (web == null || !loaded || cover != null) {
+            recreate();
+            return;
+        }
+        web.evaluateJavascript("!!(document.querySelector('dialog.call-layer')"
+                + "||document.querySelector('textarea[aria-label=\"Message Lyra\"]')?.value)", busy -> {
+            if (!"true".equals(busy) && !isFinishing() && !isDestroyed()) recreate();
+        });
     }
 
     /** Keeps the app clear of the status bar, camera cutout and keyboard. */
@@ -182,27 +201,32 @@ public class MainActivity extends Activity {
         closeWeb();
         LinearLayout form = Ui.column(this);
         form.setPadding(Ui.dp(this, 28), Ui.dp(this, 48), Ui.dp(this, 28), Ui.dp(this, 32));
-        form.addView(Ui.orb(this), new LinearLayout.LayoutParams(Ui.dp(this, 128), Ui.dp(this, 128)));
-        form.addView(Ui.text(this, "Uncooked", 32, Ui.TEXT), Ui.row(this, 16));
-        form.addView(Ui.text(this, "Type your server's address. It's the one you open in a browser to text Lyra.", 15, Ui.MUTED),
+        form.addView(Ui.mark(this), new LinearLayout.LayoutParams(Ui.dp(this, 132), Ui.dp(this, 132)));
+        form.addView(Ui.label(this, "Uncooked", 40, Ui.text(this)), Ui.row(this, 14));
+        form.addView(Ui.label(this, "Type your server's address. It's the one you open in a browser to text Lyra.", 15, Ui.muted(this)),
                 Ui.row(this, 8));
+
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.glass(this, 28));
+        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 18));
 
         EditText address = new EditText(this);
         address.setHint("your-app.code.run");
         address.setSingleLine();
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);
-        address.setTextColor(Ui.TEXT);
-        address.setHintTextColor(0x80B8AEDC);
+        address.setTextColor(Ui.text(this));
+        address.setHintTextColor(Ui.muted(this) & 0x99FFFFFF);
         String known = Server.url(this);
         if (known != null) address.setText(known);
-        form.addView(address, Ui.row(this, 28));
+        card.addView(address, Ui.row(this, 0));
 
-        TextView status = Ui.text(this, message == null ? "" : message, 14, 0xFFFFB4C0);
-        form.addView(status, Ui.row(this, 8));
+        TextView status = Ui.label(this, message == null ? "" : message, 14, getColor(R.color.error));
+        card.addView(status, Ui.row(this, 8));
         Button connect = Ui.button(this, "Connect", true);
-        form.addView(connect, Ui.row(this, 12));
-        form.addView(Ui.text(this, "A pairing link works too. Voice calls need an https address.", 13, Ui.MUTED), Ui.row(this, 16));
+        card.addView(connect, Ui.row(this, 8));
+        form.addView(card, Ui.row(this, 28));
+        form.addView(Ui.label(this, "A pairing link works too. Voice calls need an https address.", 13, Ui.muted(this)), Ui.row(this, 16));
 
         Runnable go = () -> connect(address.getText().toString(), connect, status);
         connect.setOnClickListener(view -> go.run());
@@ -213,7 +237,7 @@ public class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackground(Ui.backdrop());
+        scroll.setBackground(Ui.backdrop(this));
         scroll.addView(form);
         showCover(scroll);
     }
@@ -308,11 +332,11 @@ public class MainActivity extends Activity {
 
     private void showUnreachable() {
         LinearLayout box = Ui.column(this);
-        box.setBackground(Ui.backdrop());
+        box.setBackground(Ui.backdrop(this));
         box.setPadding(Ui.dp(this, 28), Ui.dp(this, 96), Ui.dp(this, 28), Ui.dp(this, 32));
-        box.addView(Ui.orb(this), new LinearLayout.LayoutParams(Ui.dp(this, 128), Ui.dp(this, 128)));
-        box.addView(Ui.text(this, "Can't reach your server", 22, Ui.TEXT), Ui.row(this, 16));
-        box.addView(Ui.text(this, "Make sure Uncooked is running and this phone can see it.\n" + Server.url(this), 14, Ui.MUTED),
+        box.addView(Ui.mark(this), new LinearLayout.LayoutParams(Ui.dp(this, 132), Ui.dp(this, 132)));
+        box.addView(Ui.label(this, "Can't reach your server", 24, Ui.text(this)), Ui.row(this, 14));
+        box.addView(Ui.label(this, "Make sure Uncooked is running and this phone can see it.\n" + Server.url(this), 14, Ui.muted(this)),
                 Ui.row(this, 8));
         Button retry = Ui.button(this, "Try again", true);
         retry.setOnClickListener(view -> showApp("/"));
@@ -338,7 +362,7 @@ public class MainActivity extends Activity {
         closeWeb();
         hideCover();
         web = new WebView(this);
-        web.setBackgroundColor(Ui.INK);
+        web.setBackgroundColor(Ui.bg(this));
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -519,7 +543,7 @@ public class MainActivity extends Activity {
     private void offerRinging() {
         if (Server.prefs(this).getBoolean("offered", false) || isFinishing()) return;
         Server.prefs(this).edit().putBoolean("offered", true).apply();
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        new AlertDialog.Builder(this)
                 .setTitle("Let Lyra call this phone?")
                 .setMessage("It rings like a real call and buzzes your reminders, even when the app is closed. "
                         + "Android will ask you to allow notifications and background use.")
@@ -644,8 +668,8 @@ public class MainActivity extends Activity {
             moveTaskToBack(true);
             return;
         }
-        // Close the open sheet first; leave the app only when nothing is open.
-        web.evaluateJavascript("(()=>{const open=[...document.querySelectorAll('dialog[open]')].pop();"
+        // The page closes whatever is on top; leave the app only when it has nothing left to close.
+        web.evaluateJavascript("window.uncookedBack?window.uncookedBack():(()=>{const open=[...document.querySelectorAll('dialog[open]')].pop();"
                 + "if(!open)return false;if(!open.classList.contains('call-layer'))open.close();return true})()", closed -> {
             if (!"true".equals(closed)) moveTaskToBack(true);
         });

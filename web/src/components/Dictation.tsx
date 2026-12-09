@@ -72,7 +72,7 @@ export function DictationBar({ dictation, now }: { dictation: ReturnType<typeof 
   const recording = dictation.state === 'recording';
   return (
     <div className="input-row dictating" role="status">
-      <button type="button" className="attach" aria-label="Cancel voice note" onClick={dictation.cancel}>
+      <button type="button" className="round-button" aria-label="Cancel voice note" onClick={dictation.cancel}>
         <Icon name="close" size={18} />
       </button>
       <span className="dictation-status">
@@ -86,7 +86,7 @@ export function DictationBar({ dictation, now }: { dictation: ReturnType<typeof 
           <span className="muted">{dictation.state === 'writing' ? 'Writing it down…' : 'Opening the mic…'}</span>
         )}
       </span>
-      <button type="button" className="send" aria-label="Done talking" onClick={dictation.finish} disabled={!recording}>
+      <button type="button" className="round-button filled" aria-label="Done talking" onClick={dictation.finish} disabled={!recording}>
         <Icon name="check" size={18} />
       </button>
     </div>

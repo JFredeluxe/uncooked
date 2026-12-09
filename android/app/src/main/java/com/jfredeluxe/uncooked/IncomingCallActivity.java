@@ -40,7 +40,7 @@ public class IncomingCallActivity extends Activity {
         }
 
         LinearLayout screen = Ui.column(this);
-        screen.setBackground(Ui.backdrop());
+        screen.setBackground(Ui.backdrop(this));
         int side = Ui.dp(this, 24);
         screen.setPadding(side, Ui.dp(this, 72), side, Ui.dp(this, 56));
         screen.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -49,10 +49,10 @@ public class IncomingCallActivity extends Activity {
                     side, Ui.dp(this, 32) + insets.getSystemWindowInsetBottom());
             return insets;
         });
-        screen.addView(Ui.text(this, "Lyra", 40, Ui.TEXT));
-        screen.addView(Ui.text(this, "is calling you", 17, Ui.MUTED));
-        screen.addView(Ui.orb(this), sized(220, 220, 40));
-        screen.addView(Ui.text(this, reason == null || reason.isEmpty() ? "" : "About " + reason, 17, Ui.MUTED), Ui.row(this, 28));
+        screen.addView(Ui.label(this, "Lyra", 44, Ui.text(this)));
+        screen.addView(Ui.label(this, "is calling you", 17, Ui.muted(this)));
+        screen.addView(Ui.mark(this), sized(232, 232, 36));
+        screen.addView(Ui.label(this, reason == null || reason.isEmpty() ? "" : "About " + reason, 17, Ui.muted(this)), Ui.row(this, 24));
         screen.addView(new android.view.View(this), new LinearLayout.LayoutParams(1, 0, 1));
 
         LinearLayout buttons = new LinearLayout(this);
@@ -91,7 +91,7 @@ public class IncomingCallActivity extends Activity {
 
         LinearLayout holder = Ui.column(this);
         holder.addView(button, new LinearLayout.LayoutParams(Ui.dp(this, 72), Ui.dp(this, 72)));
-        holder.addView(Ui.text(this, label, 14, Ui.TEXT), Ui.row(this, 8));
+        holder.addView(Ui.label(this, label, 14, Ui.text(this)), Ui.row(this, 8));
         holder.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         return holder;
     }

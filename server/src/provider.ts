@@ -29,7 +29,7 @@ const IDLE_MS = 90_000;
 
 export function explain(route: Route, status: number, body: string): string {
   const who = LABEL[route];
-  if (status === 401 || status === 403) return `${who} rejected your key. Check it in Admin.`;
+  if (status === 401 || status === 403) return `${who} rejected your key. Check it under You, then Setup.`;
   if (status === 402) return `${who} says you're out of credits.`;
   if (status === 429) return `${who} is rate limiting you. Give it a sec and retry.`;
   if (status >= 500) return `${who} is having problems right now (${status}). Try again.`;

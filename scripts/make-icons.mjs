@@ -1,4 +1,4 @@
-// Draws the app icons (the Lyra orb) and writes them to web/public/icons.
+// Draws the app icons (the Lyra constellation) and writes them to web/public/icons.
 // Run with Playwright installed: node scripts/make-icons.mjs
 import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
@@ -7,39 +7,47 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
 
-const orb = (radius) => `
-  <defs>
-    <radialGradient id="o" cx="0.32" cy="0.28" r="0.82">
-      <stop offset="0" stop-color="#E9DDFF"/><stop offset="0.22" stop-color="#9A6BFF"/>
-      <stop offset="0.56" stop-color="#2A1663"/><stop offset="0.82" stop-color="#6D3BEA"/>
-      <stop offset="1" stop-color="#C4A5FF"/>
-    </radialGradient>
-    <radialGradient id="g">
-      <stop offset="0.55" stop-color="#8C5AFF" stop-opacity="0.75"/><stop offset="1" stop-color="#8C5AFF" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-  <circle cx="256" cy="256" r="${radius * 1.45}" fill="url(#g)"/>
-  <circle cx="256" cy="256" r="${radius}" fill="url(#o)"/>
-  <path d="M ${256 - radius * 0.66} 256 A ${radius * 0.66} ${radius * 0.46} 0 0 1 ${256 + radius * 0.66} 256"
-        transform="rotate(-28 256 256)" fill="none" stroke="#fff" stroke-opacity="0.75"
-        stroke-width="${radius * 0.05}" stroke-linecap="round"/>`;
+// The same stars as the app (web/src/components/ui.tsx), on a 100 x 100 grid.
+const STARS = [[63, 17, 7], [81, 27, 3.6], [57, 40, 4], [38, 49, 3.8], [24, 83, 4.4], [44, 75, 4]];
+const THREADS = 'M63 17L81 27 57 40 63 17M57 40L38 49 24 83 44 75 57 40';
 
-const svg = (corner, radius) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="${corner}" fill="#121020"/>${orb(radius)}</svg>\n`;
+/** `scale` is how much of the 512 square the constellation fills. */
+const art = (scale) => {
+  const size = 512 * scale;
+  const k = size / 100;
+  const x = (512 - size) / 2 - 3 * k; // the shape sits a little right of centre
+  const y = (512 - size) / 2;
+  return `<g transform="translate(${x} ${y}) scale(${k})">
+    <circle cx="63" cy="17" r="15" fill="url(#glow)"/>
+    <path d="${THREADS}" fill="none" stroke="#fff" stroke-opacity="0.6" stroke-width="2" stroke-linejoin="round"/>
+    ${STARS.map(([cx, cy, r]) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#fff"/>`).join('')}
+  </g>`;
+};
+
+const svg = (corner, scale) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="sky" cx="0.3" cy="0.24" r="0.95">
+      <stop offset="0" stop-color="#A887FF"/><stop offset="0.45" stop-color="#6A3DF0"/><stop offset="1" stop-color="#241465"/>
+    </radialGradient>
+    <radialGradient id="glow"><stop offset="0.2" stop-color="#fff" stop-opacity="0.55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="${corner}" fill="url(#sky)"/>
+  ${art(scale)}
+</svg>\n`;
 
 const out = new URL('../web/public/icons/', import.meta.url);
-writeFileSync(new URL('icon.svg', out), svg(112, 164));
+writeFileSync(new URL('icon.svg', out), svg(116, 0.74));
 
 const browser = await chromium.launch();
 const page = await browser.newPage();
-for (const [file, size, corner, radius] of [
-  ['icon-192.png', 192, 112, 164],
-  ['icon-512.png', 512, 112, 164],
-  ['maskable-512.png', 512, 0, 138],
-  ['apple-touch-icon.png', 180, 0, 156],
+for (const [file, size, corner, scale] of [
+  ['icon-192.png', 192, 116, 0.74],
+  ['icon-512.png', 512, 116, 0.74],
+  ['maskable-512.png', 512, 0, 0.6],
+  ['apple-touch-icon.png', 180, 0, 0.68],
 ]) {
   await page.setViewportSize({ width: size, height: size });
-  await page.setContent(`<style>body{margin:0}svg{display:block;width:${size}px;height:${size}px}</style>${svg(corner, radius)}`);
+  await page.setContent(`<style>body{margin:0}svg{display:block;width:${size}px;height:${size}px}</style>${svg(corner, scale)}`);
   await page.screenshot({ path: fileURLToPath(new URL(file, out)), omitBackground: true });
 }
 await browser.close();

@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { api, errorText } from '../api.ts';
 import { clock, dayName, dueLabel, timeZone } from '../format.ts';
 import { Icon, Ticks, type IconName } from '../icons.tsx';
+import { splitTexts } from '../texts.ts';
 import type { Action, Call, Memory, Message, Pending, Routines, Task } from '../types.ts';
 import { useToast } from './ui.tsx';
 
@@ -47,13 +48,13 @@ function Card({ icon, title, detail, faded, button }: {
   const toast = useToast();
   return (
     <div className={faded ? 'card undone' : 'card'}>
-      <span className="card-icon"><Icon name={icon} size={22} /></span>
+      <span className="card-icon"><Icon name={icon} size={20} /></span>
       <span className="card-text">
         <strong>{title}</strong>
         <span className="muted small">{detail}</span>
       </span>
       {button && (
-        <button type="button" className="pill" onClick={() => void button.run().catch((e) => toast(errorText(e)))}>
+        <button type="button" className="mini-button" onClick={() => void button.run().catch((e) => toast(errorText(e)))}>
           {button.label}
         </button>
       )}
@@ -110,7 +111,7 @@ function ActionCard({ action, known }: { action: Action; known: Known }) {
     const forgot = type === 'forgot';
     return (
       <Card
-        icon="bookmark" title={action.title} faded={forgot ? !kept : !kept}
+        icon="bookmark" title={action.title} faded={!kept}
         detail={forgot ? (kept ? 'Back in memory' : 'Forgotten') : kept ? 'Lyra will remember this' : 'Removed from memory'}
         button={forgot
           ? kept ? undefined : { label: 'Keep it', run: () => api('POST', `/api/memories/${taskId}/restore`) }
@@ -143,21 +144,23 @@ const Reply = memo(function Reply({ message, known, latest, fresh, onRetry }: {
 }) {
   const { text, status, actions } = message;
   const typing = status === 'streaming' && !text;
+  // A reply reads as a few texts in a row, like a person sends them.
+  const texts = splitTexts(text);
   return (
     <div className={fresh ? 'turn lyra fresh' : 'turn lyra'}>
       {actions.map((action, index) => <ActionCard key={index} action={action} known={known} />)}
       {typing && (
         <div className="bubble in typing" role="status" aria-label="Lyra is typing"><i /><i /><i /></div>
       )}
-      {text && (
-        <div className="bubble in" title={message.model ? `Written by ${message.model}` : undefined}>
+      {texts.map((part, index) => (
+        <div key={index} className="bubble in" title={message.model ? `Written by ${message.model}` : undefined}>
           <div className="markdown">
-            <Markdown remarkPlugins={[remarkGfm]} components={MARKDOWN}>{text}</Markdown>
+            <Markdown remarkPlugins={[remarkGfm]} components={MARKDOWN}>{part}</Markdown>
           </div>
-          {status !== 'streaming' && (
-            <span className="meta">{status === 'stopped' ? 'Stopped, ' : ''}{clock(message.createdAt)}</span>
-          )}
         </div>
+      ))}
+      {text && status !== 'streaming' && (
+        <span className="meta">{status === 'stopped' ? 'Stopped, ' : ''}{clock(message.createdAt)}</span>
       )}
       {status === 'error' && (
         <div className="notice" role="alert">
@@ -166,7 +169,7 @@ const Reply = memo(function Reply({ message, known, latest, fresh, onRetry }: {
         </div>
       )}
       {latest && (status === 'error' || status === 'stopped') && (
-        <button type="button" className="pill retry" onClick={() => onRetry(message.id)}>
+        <button type="button" className="mini-button retry" onClick={() => onRetry(message.id)}>
           <Icon name="retry" size={14} /> Retry
         </button>
       )}
@@ -195,6 +198,7 @@ export function Messages({ messages, pending, tasks, calls, memories, routines, 
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const lastTop = useRef(0);
   const [away, setAway] = useState(false);
 
   const toBottom = () => {
@@ -212,19 +216,23 @@ export function Messages({ messages, pending, tasks, calls, memories, routines, 
     waiting.current = pending.length;
   }, [pending.length]);
 
-  // Follow new text and loading photos, unless the reader scrolled up.
+  // Follow new text, loading photos and a growing message box, unless the reader scrolled up.
   useEffect(() => {
     const watcher = new ResizeObserver(() => pinned.current && toBottom());
-    if (content.current) watcher.observe(content.current);
+    if (content.current) watcher.observe(content.current, { box: 'border-box' });
     if (scroller.current) watcher.observe(scroller.current);
     return () => watcher.disconnect();
   }, []);
 
+  // Only scrolling up lets go of the newest message. A photo that loads can leave
+  // you far from the bottom too, and then the list should still follow it down.
   const onScroll = () => {
     const el = scroller.current!;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    pinned.current = near;
-    setAway(!near);
+    if (near) pinned.current = true;
+    else if (el.scrollTop < lastTop.current) pinned.current = false;
+    lastTop.current = el.scrollTop;
+    setAway(!near && !pinned.current);
   };
 
   const retry = useCallback(async (id: string) => {
@@ -260,10 +268,8 @@ export function Messages({ messages, pending, tasks, calls, memories, routines, 
                 ) : (
                   <div className="turn you">
                     <Photos urls={message.images.map((id) => `/api/images/${id}`)} onOpen={onOpenPhoto} />
-                    <div className={message.text ? 'bubble out' : 'bubble out bare'}>
-                      {message.text && <span className="plain">{message.text}</span>}
-                      <span className="meta">{clock(message.createdAt)}<Ticks read={message.seq < lastReplySeq} /></span>
-                    </div>
+                    {message.text && <div className="bubble out"><span className="plain">{message.text}</span></div>}
+                    <span className="meta">{clock(message.createdAt)}<Ticks read={message.seq < lastReplySeq} /></span>
                   </div>
                 )}
               </Fragment>
@@ -272,18 +278,16 @@ export function Messages({ messages, pending, tasks, calls, memories, routines, 
           {pending.map((item) => (
             <div className="turn you" key={item.clientId}>
               <Photos urls={item.photos.map((p) => p.preview)} onOpen={onOpenPhoto} />
-              <div className={item.text ? 'bubble out sending' : 'bubble out bare sending'}>
-                {item.text && <span className="plain">{item.text}</span>}
-                <span className="meta">
-                  {item.failed ? 'Not sent' : 'Sending'}
-                  <Icon name={item.failed ? 'alert' : 'clock'} size={11} />
-                </span>
-              </div>
+              {item.text && <div className="bubble out sending"><span className="plain">{item.text}</span></div>}
+              <span className="meta">
+                {item.failed ? 'Not sent' : 'Sending'}
+                <Icon name={item.failed ? 'alert' : 'clock'} size={11} />
+              </span>
               {item.failed && (
                 <div className="failed" role="alert">
                   <span>{item.failed}</span>
-                  <button type="button" className="pill" onClick={() => onResend(item)}>Retry</button>
-                  <button type="button" className="pill" onClick={() => onDiscard(item.clientId)}>Delete</button>
+                  <button type="button" className="mini-button" onClick={() => onResend(item)}>Retry</button>
+                  <button type="button" className="mini-button" onClick={() => onDiscard(item.clientId)}>Delete</button>
                 </div>
               )}
             </div>

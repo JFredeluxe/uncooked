@@ -96,8 +96,8 @@ say "Opening it"
 adb shell am start -W -n $APP/.MainActivity --es server http://10.0.2.2:8787 --es token "$TOKEN" --ez ringing true >/dev/null
 sleep 12
 shot 1-app
-app_loaded() { screen_xml | grep -qE 'Wake Lyra up|Message Lyra'; }
-eventually 60 "the app shows the chat" app_loaded
+app_loaded() { screen_xml | grep -qE 'Wake Lyra up|Up next'; }
+eventually 60 "the app shows the home screen" app_loaded
 shot 1-app
 service_running() { adb shell dumpsys activity services $APP | grep -q 'CallService'; }
 eventually 20 "the call service is running" service_running
@@ -139,7 +139,7 @@ timeout 60 adb root >/dev/null || true
 timeout 60 adb wait-for-device
 sleep 3
 adb shell am start -W -n $APP/.ShortcutActivity -d uncooked://do/list >/dev/null
-list_open() { screen_xml | grep -q 'Back to chat'; }
+list_open() { screen_xml | grep -q 'Add task'; }
 eventually 30 "the list shortcut opens the list" list_open
 shot 6-shortcut
 adb shell input keyevent KEYCODE_BACK
@@ -185,7 +185,7 @@ say "Ringing again, then declining"
 ring "rent"
 eventually 30 "the full-screen call appears" call_screen
 tap Decline
-eventually 30 "the server sees it declined" said "I was calling about rent"
+eventually 30 "the server sees it declined" said "i was calling about rent"
 
 say "A reminder with the app closed and the screen off"
 api -X PUT "$SERVER/api/routines" -d '{"reminders":{"on":true,"lead":0}}' >/dev/null
