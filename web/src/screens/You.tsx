@@ -7,7 +7,7 @@ import { api, errorText } from '../api.ts';
 import { alertsAllowed, alertsSupported, enableAlerts } from '../call/alerts.ts';
 import { ConfirmButton, Pane, RouteBadge, useToast } from '../components/ui.tsx';
 import { dayName, dueLabel, timeZone, usd } from '../format.ts';
-import { saveStartScreen, startScreen, type StartOn } from '../hooks.ts';
+import { saveStartScreen, startScreen, useMedia, type StartOn } from '../hooks.ts';
 import { Icon } from '../icons.tsx';
 import { installer, isInstalled } from '../install.ts';
 import type { Call, Catalog, CookedSettings, Device, Keys, Memory, Route, Routines, Space, Spend } from '../types.ts';
@@ -669,6 +669,32 @@ function Install() {
   );
 }
 
+/** Only worth showing where there is a keyboard and a pointer. */
+function Shortcuts() {
+  const desktop = useMedia('(hover: hover) and (pointer: fine)');
+  if (android || !desktop) return null;
+  const mac = /Mac/i.test(navigator.userAgent);
+  const rows: [string, string][] = [
+    ['Search and commands', mac ? '⌘ K' : 'Ctrl K'],
+    ['Switch screens', 'Alt 1 to 4'],
+    ['Message Lyra', '/'],
+    ['Close what is open', 'Esc'],
+  ];
+  return (
+    <section>
+      <h2>Keyboard</h2>
+      <Pane><ul>
+        {rows.map(([what, keys]) => (
+          <li className="row" key={what}>
+            <span className="grow">{what}</span>
+            <kbd className="keys">{keys}</kbd>
+          </li>
+        ))}
+      </ul></Pane>
+    </section>
+  );
+}
+
 function Backup() {
   // The phone app's web view cannot save files; a browser can.
   if (android) return null;
@@ -869,6 +895,7 @@ export function You({
             </section>
             <OpensOn />
             <Install />
+            <Shortcuts />
             <Backup />
             <section>
               <h2>Chat history</h2>

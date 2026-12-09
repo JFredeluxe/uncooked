@@ -1,6 +1,7 @@
 import { TabBar } from '@onlymoein/liquidglass';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { android } from './android.ts';
+import { api, errorText } from './api.ts';
 import { unlockAudio } from './call/audio.ts';
 import { CallScreen } from './call/CallScreen.tsx';
 import { IncomingCall } from './call/IncomingCall.tsx';
@@ -8,6 +9,7 @@ import { useCalls } from './call/useCalls.ts';
 import { PhotoInputs, usePhotos } from './components/Composer.tsx';
 import { FocusScreen, LockInSheet } from './components/Focus.tsx';
 import { ModelPicker } from './components/ModelPicker.tsx';
+import { Palette, typingIn, type Command } from './components/Palette.tsx';
 import { Pairing, takeLinkCode } from './components/Pairing.tsx';
 import { LogosContext, LyraMark, Modal, Sky, ToastProvider, useToast } from './components/ui.tsx';
 import { cookedMeter } from '../../server/src/cooked.ts';
@@ -85,6 +87,7 @@ function Home({ lyra }: { lyra: Lyra }) {
   const [photo, setPhoto] = useState<string | null>(null);
   const [showFocus, setShowFocus] = useState(false);
   const [draft, setDraft] = useState('');
+  const [palette, setPalette] = useState(false);
   const toast = useToast();
   const tray = usePhotos();
   const calls = useCalls(lyra, toast);
@@ -144,6 +147,45 @@ function Home({ lyra }: { lyra: Lyra }) {
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Lyra"]')?.focus());
   };
 
+  const focusMessageBox = () => {
+    openChat();
+    let tries = 0;
+    const find = () => {
+      const box = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Lyra"]');
+      if (box) box.focus();
+      else if (++tries < 12) requestAnimationFrame(find);
+    };
+    requestAnimationFrame(find);
+  };
+
+  // Keyboard: Ctrl or ⌘ + K opens the palette, Alt + 1 to 4 switch screens, / jumps to the message box.
+  const keyboard = useRef<(event: KeyboardEvent) => void>(() => {});
+  keyboard.current = (event) => {
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.code === 'KeyK') {
+      event.preventDefault();
+      // A call is only ended with its own buttons.
+      if (calls.opening === null && !calls.incoming) setPalette((open) => !open);
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || typingIn(event.target) || document.querySelector('dialog[open]')) return;
+    const screens: Tab[] = ['today', 'list', 'school', 'you'];
+    const digit = /^Digit([1-4])$/.exec(event.code);
+    if (event.altKey && digit) {
+      event.preventDefault();
+      const next = screens[Number(digit[1]) - 1]!;
+      if (next === 'you' && tab !== 'you') setYouTab(null);
+      goTo(next);
+    } else if (!event.altKey && event.key === '/') {
+      event.preventDefault();
+      focusMessageBox();
+    }
+  };
+  useEffect(() => {
+    const listen = (event: KeyboardEvent) => keyboard.current(event);
+    window.addEventListener('keydown', listen);
+    return () => window.removeEventListener('keydown', listen);
+  }, []);
+
   // Once the lock-in ends there is nothing left to show.
   useEffect(() => {
     if (!focus) setShowFocus(false);
@@ -192,6 +234,32 @@ function Home({ lyra }: { lyra: Lyra }) {
     { icon: 'mail', label: 'Write an email', run: () => startWriting('help me write an email to ') },
     { icon: 'steps', label: 'Break it down', run: () => startWriting('break this into small steps: ') },
     { icon: 'sun', label: 'Morning call', run: () => say('call me every morning at 8 with what is due') },
+  ];
+
+  const switchSpace = (id: string | null) =>
+    void api('PUT', '/api/spaces/active', { id }).catch((error) => toast(errorText(error)));
+  const commands: Command[] = [
+    { id: 'go-today', label: 'Today', hint: 'Go to', keys: 'Alt+1', run: () => goTo('today') },
+    { id: 'go-list', label: 'List', hint: 'Go to', keys: 'Alt+2', keywords: 'tasks to do', run: () => goTo('list') },
+    { id: 'go-school', label: 'School', hint: 'Go to', keys: 'Alt+3', keywords: 'classes grades study flashcards', run: () => goTo('school') },
+    { id: 'go-you', label: 'You', hint: 'Go to', keys: 'Alt+4', keywords: 'settings', run: () => openYou() },
+    { id: 'go-chat', label: 'Message Lyra', hint: 'Go to', keys: '/', keywords: 'chat text type', run: focusMessageBox },
+    { id: 'set-lyra', label: 'Routines, automations and memories', hint: 'Settings', keywords: 'lyra calls history cooked meter spaces', run: () => openYou('lyra') },
+    { id: 'set-vault', label: 'Vault', hint: 'Settings', keywords: 'files documents upload search', run: () => openYou('vault') },
+    { id: 'set-setup', label: 'API keys, models and spending', hint: 'Settings', keywords: 'mistral openrouter usage backup cap', run: () => openYou('setup') },
+    { id: 'set-devices', label: 'Devices', hint: 'Settings', keywords: 'pair phone sync install', run: () => openYou('devices') },
+    { id: 'call', label: 'Call Lyra', hint: 'Do', keywords: 'phone voice talk', run: callLyra },
+    { id: 'lock', label: focus ? 'Show the lock-in timer' : 'Lock in', hint: 'Do', keywords: 'focus timer pomodoro', run: lockIn },
+    { id: 'model', label: 'Choose a texting model', hint: 'Do', keywords: 'mistral openrouter', run: () => setSheet('model') },
+    ...asks.map((ask, index) => ({ id: `ask-${index}`, label: ask.label, hint: 'Ask Lyra', run: ask.run })),
+    ...(lyra.spaces.some((s) => s.archivedAt === null)
+      ? [
+          { id: 'space-all', label: 'Show all spaces', hint: 'Space', keywords: 'school work home', run: () => switchSpace(null) },
+          ...lyra.spaces
+            .filter((s) => s.archivedAt === null)
+            .map((s) => ({ id: `space-${s.id}`, label: `Switch to ${s.name}`, hint: 'Space', run: () => switchSpace(s.id) })),
+        ]
+      : []),
   ];
 
   const chat = (
@@ -265,6 +333,7 @@ function Home({ lyra }: { lyra: Lyra }) {
         {(wide || inChat) && chat}
       </div>
 
+      <Palette open={palette} onClose={() => setPalette(false)} commands={commands} />
       <PhotoInputs tray={tray} onPicked={openChat} />
       <ModelPicker
         open={sheet === 'model'} catalog={lyra.catalog} onClose={() => setSheet(null)} onManage={() => openYou('setup')}

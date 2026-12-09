@@ -448,6 +448,29 @@ try {
   await p.getByRole('button', { name: /^You called Lyra/ }).waitFor({ state: 'detached' });
   step('lists past calls, shows what was said, and summarises only when asked');
 
+  // Keyboard: the palette finds things by a few letters, Alt+number switches screens, and / goes to the message box.
+  await p.keyboard.press('Control+k');
+  const palette = p.getByRole('dialog', { name: 'Search and commands' });
+  await palette.waitFor();
+  await palette.getByRole('combobox').waitFor();
+  assert.equal(await palette.getByRole('combobox').evaluate((el) => el === document.activeElement), true, 'the box has the cursor');
+  await palette.getByRole('combobox').fill('sync');
+  await palette.getByRole('option', { name: /^Devices/ }).waitFor();
+  assert.equal(await palette.getByRole('option').count(), 1);
+  await shot(p, '25c-palette');
+  await p.keyboard.press('Enter');
+  await palette.waitFor({ state: 'detached' }).catch(() => palette.waitFor({ state: 'hidden' }));
+  await p.getByRole('heading', { name: 'Synced devices' }).waitFor();
+  await p.keyboard.press('Alt+Digit2');
+  await p.getByRole('tab', { name: /^List/, selected: true }).waitFor();
+  await p.keyboard.press('Control+k');
+  await palette.getByRole('combobox').fill('zzzz');
+  await palette.getByText('Nothing matches that.').waitFor();
+  await p.keyboard.press('Escape');
+  await palette.waitFor({ state: 'hidden' });
+  await tab('You');
+  step('opens the command palette, finds a page by a few letters, and switches screens from the keyboard');
+
   await tab('List');
   await addTask('Take out trash', 3, 'weekly');
   await p.locator('.repeats').filter({ hasText: 'Every week' }).waitFor();
