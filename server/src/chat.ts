@@ -261,6 +261,7 @@ export class ChatEngine {
           memories: picked.memories,
           hidden: { tasks: picked.tasksHidden, memories: picked.memoriesHidden },
           routines: this.store.routines(),
+          space: this.store.currentSpace(),
           voice: onCall ? { calledAbout } : undefined,
         }),
       },

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { hashToken, newPairCode, newToken, normalizeCode, type Vault } from './crypto.ts';
 import { Memories } from './memory.ts';
+import { Spaces, visibleIn, type Space } from './spaces.ts';
 import { migrate, type MigrationResult } from './migrations.ts';
 import { deadline, nextDue, wallIn } from './time.ts';
 import {
@@ -30,7 +31,7 @@ interface MessageRow {
 interface TaskRow {
   id: string; title: string; note: string; due: string | null; done: number; created_at: number;
   repeat: Repeat; repeat_day: number | null; spawned_from: string | null; reminded: string | null; done_at: number | null;
-  client_id: string | null; source: TaskSource; source_ref: string | null;
+  client_id: string | null; source: TaskSource; source_ref: string | null; space_id: string | null;
 }
 interface DeviceRow { id: string; name: string; created_at: number; last_seen: number }
 interface CallRow { id: string; kind: CallKind; reason: string; at: number; status: CallStatus; created_at: number }
@@ -42,7 +43,7 @@ const toMessage = (r: MessageRow): Message => ({
 });
 const toTask = (r: TaskRow): Task => ({
   id: r.id, title: r.title, note: r.note, due: r.due, done: r.done === 1,
-  repeat: r.repeat, doneAt: r.done_at, createdAt: r.created_at, source: r.source, sourceRef: r.source_ref,
+  repeat: r.repeat, doneAt: r.done_at, createdAt: r.created_at, source: r.source, sourceRef: r.source_ref, spaceId: r.space_id ?? null,
 });
 const toDevice = (r: DeviceRow): Device => ({
   id: r.id, name: r.name, createdAt: r.created_at, lastSeen: r.last_seen,
@@ -57,6 +58,7 @@ export class Store {
   /** What the database upgrade did when this server started. */
   readonly upgrade: MigrationResult;
   readonly memories: Memories;
+  readonly spaces: Spaces;
   private readonly vault: Vault;
 
   constructor(dataDir: string, vault: Vault) {
@@ -67,6 +69,7 @@ export class Store {
     this.db.exec('PRAGMA journal_mode = WAL');
     this.upgrade = migrate(this.db, { file });
     this.memories = new Memories(this.db);
+    this.spaces = new Spaces(this.db);
     this.memories.tidy();
   }
 
@@ -326,6 +329,25 @@ export class Store {
     return row?.mime ?? null;
   }
 
+  // --- spaces ---
+
+  /** The space you are in, or null for "All". A space that was archived or deleted counts as All. */
+  activeSpace(): string | null {
+    const id = this.getSetting<string | null>('activeSpace', null);
+    const space = id ? this.spaces.get(id) : null;
+    return space && space.archivedAt === null ? space.id : null;
+  }
+
+  currentSpace(): Space | null {
+    const id = this.activeSpace();
+    return id ? this.spaces.get(id) : null;
+  }
+
+  /** Whether something in this space is in view right now (see visibleIn). */
+  inScope(spaceId: string | null): boolean {
+    return visibleIn(this.activeSpace(), this.spaces.list({ includeArchived: true }), spaceId);
+  }
+
   // --- tasks ---
 
   listTasks(): Task[] {
@@ -345,7 +367,7 @@ export class Store {
 
   addTask(input: {
     title: string; note?: string; due?: string | null; repeat?: Repeat;
-    clientId?: string; source?: TaskSource; sourceRef?: string | null;
+    clientId?: string; source?: TaskSource; sourceRef?: string | null; spaceId?: string | null;
   }): Task {
     const id = randomUUID();
     const due = input.due ?? null;
@@ -353,11 +375,11 @@ export class Store {
     const repeat = due ? (input.repeat ?? '') : '';
     this.db
       .prepare(
-        `INSERT INTO tasks (id, title, note, due, repeat, repeat_day, created_at, client_id, source, source_ref)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tasks (id, title, note, due, repeat, repeat_day, created_at, client_id, source, source_ref, space_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(id, input.title, input.note ?? '', due, repeat, due ? this.anchorDay(due) : null, Date.now(),
-        input.clientId ?? null, input.source ?? 'user', input.sourceRef ?? null);
+        input.clientId ?? null, input.source ?? 'user', input.sourceRef ?? null, input.spaceId ?? null);
     return this.getTask(id)!;
   }
 
@@ -388,7 +410,7 @@ export class Store {
     });
   }
 
-  updateTask(id: string, patch: Partial<Pick<Task, 'title' | 'note' | 'due' | 'done' | 'repeat'>>): Task | null {
+  updateTask(id: string, patch: Partial<Pick<Task, 'title' | 'note' | 'due' | 'done' | 'repeat' | 'spaceId'>>): Task | null {
     return this.transaction(() => {
       const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as TaskRow | undefined;
       if (!row) return null;
@@ -398,17 +420,17 @@ export class Store {
       const anchor = next.due && (next.due !== current.due || row.repeat_day === null) ? this.anchorDay(next.due) : row.repeat_day;
       const doneAt = next.done ? (current.done ? current.doneAt : Date.now()) : null;
       this.db
-        .prepare('UPDATE tasks SET title = ?, note = ?, due = ?, done = ?, done_at = ?, repeat = ?, repeat_day = ? WHERE id = ?')
-        .run(next.title, next.note, next.due, next.done ? 1 : 0, doneAt, next.repeat, anchor, id);
+        .prepare('UPDATE tasks SET title = ?, note = ?, due = ?, done = ?, done_at = ?, repeat = ?, repeat_day = ?, space_id = ? WHERE id = ?')
+        .run(next.title, next.note, next.due, next.done ? 1 : 0, doneAt, next.repeat, anchor, next.spaceId, id);
 
       if (!current.done && next.done && next.repeat && next.due && !this.followUp(id)) {
         const due = nextDue(next.due, next.repeat, this.timeZone(), anchor ?? 1);
         this.db
           .prepare(
-            `INSERT INTO tasks (id, title, note, due, repeat, repeat_day, spawned_from, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO tasks (id, title, note, due, repeat, repeat_day, spawned_from, created_at, space_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .run(randomUUID(), next.title, next.note, due, next.repeat, anchor, id, Date.now());
+          .run(randomUUID(), next.title, next.note, due, next.repeat, anchor, id, Date.now(), next.spaceId);
       }
       // Un-ticking takes back the next one it made.
       if (current.done && !next.done) this.db.prepare('DELETE FROM tasks WHERE spawned_from = ? AND done = 0').run(id);

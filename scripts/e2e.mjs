@@ -469,6 +469,40 @@ try {
   await tab('List');
   step('explains the Cooked Meter, plans an uncook, and can be switched off');
 
+  // Spaces: make one from a template, see it where you work, add a task in it, then delete the space and keep the task.
+  await tab('You');
+  await section('Lyra');
+  await p.getByLabel('Start from').selectOption('school');
+  await p.getByRole('button', { name: 'Add space' }).click();
+  const manage = p.getByRole('button', { name: /^School/, expanded: false });
+  await manage.waitFor();
+  await manage.click();
+  assert.match(await p.getByLabel('Instructions for School').inputValue(), /rather than writing anything I would hand in/);
+  await shot(p, '26e-spaces');
+  await tab('List');
+  const spaces = p.getByRole('group', { name: 'Spaces' });
+  await spaces.getByRole('button', { name: 'School' }).click();
+  await spaces.getByRole('button', { name: 'School', pressed: true }).waitFor();
+  await p.getByRole('button', { name: 'Add task' }).click();
+  assert.equal(await adding.getByLabel('Space').evaluate((el) => el.selectedOptions[0].textContent), 'School');
+  await adding.getByLabel('New task').fill('Read chapter 4');
+  await adding.getByRole('button', { name: 'Add task' }).click();
+  await adding.waitFor({ state: 'hidden' });
+  const chip = p.getByLabel('Space for Read chapter 4');
+  await chip.waitFor();
+  assert.equal(await chip.evaluate((el) => el.selectedOptions[0].textContent), 'School');
+  await spaces.getByRole('button', { name: 'All' }).click();
+  await p.getByRole('checkbox', { name: 'Read chapter 4' }).waitFor();
+  await tab('You');
+  await section('Lyra');
+  await p.getByRole('button', { name: /^School/, expanded: false }).click();
+  await p.getByRole('button', { name: 'Delete School, keeping its tasks' }).click();
+  await p.getByRole('button', { name: /Tap again: tasks stay/ }).click();
+  await spaces.waitFor({ state: 'detached' });
+  await tab('List');
+  await p.getByRole('checkbox', { name: 'Read chapter 4' }).waitFor();
+  step('keeps School, Work and Home apart with spaces, and never loses a task');
+
   await toChat();
   await p.getByRole('button', { name: 'Record a voice note' }).click();
   await p.getByRole('button', { name: 'Done talking' }).and(p.locator(':enabled')).waitFor();

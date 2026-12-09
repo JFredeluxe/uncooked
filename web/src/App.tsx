@@ -11,6 +11,7 @@ import { ModelPicker } from './components/ModelPicker.tsx';
 import { Pairing, takeLinkCode } from './components/Pairing.tsx';
 import { LogosContext, LyraMark, Modal, Sky, ToastProvider, useToast } from './components/ui.tsx';
 import { cookedMeter } from '../../server/src/cooked.ts';
+import { visibleIn } from '../../server/src/spaces.ts';
 import { sortTasks, timeZone } from './format.ts';
 import { startScreen, useMedia, useNow } from './hooks.ts';
 import { Icon } from './icons.tsx';
@@ -86,11 +87,13 @@ function Home({ lyra }: { lyra: Lyra }) {
   const tray = usePhotos();
   const calls = useCalls(lyra, toast);
   useNow(60_000);
-  const meter = cookedMeter(lyra.tasks, { timeZone: timeZone(), settings: lyra.cooked });
+  // Only the space you are in (plus shared ones and anything with no space) shows, and counts toward the meter.
+  const tasks = lyra.tasks.filter((t) => visibleIn(lyra.activeSpace, lyra.spaces, t.spaceId));
+  const meter = cookedMeter(tasks, { timeZone: timeZone(), settings: lyra.cooked });
   const cooked = meter.level; // 0 when the meter is off, so the sky stays calm
   const focus = lyra.upcomingCalls.find((c) => c.kind === 'focus');
   const hasKey = Boolean(lyra.keys.mistral || lyra.keys.openrouter);
-  const due = sortTasks(lyra.tasks);
+  const due = sortTasks(tasks);
   const dueNow = due.overdue.length + due.today.length;
 
   // The chat gets its own history entry, so a browser's back button leaves it.
@@ -194,17 +197,17 @@ function Home({ lyra }: { lyra: Lyra }) {
 
   const section = youTab ?? (hasKey ? 'lyra' : 'setup');
   const screen =
-    tab === 'list' ? <List tasks={lyra.tasks} />
+    tab === 'list' ? <List tasks={tasks} spaces={lyra.spaces} active={lyra.activeSpace} />
     : tab === 'you' ? (
       <You
         tab={section} onTab={setYouTab} keys={lyra.keys} spend={lyra.spend} catalog={lyra.catalog}
         reloadCatalog={lyra.loadCatalog} devicesRevision={lyra.devicesRevision} pushKey={lyra.pushKey}
         upcomingCalls={lyra.upcomingCalls} memories={lyra.memories} routines={lyra.routines}
-        pendingMemories={lyra.pendingMemories} autoMemory={lyra.autoMemory} cooked={lyra.cooked}
+        pendingMemories={lyra.pendingMemories} autoMemory={lyra.autoMemory} cooked={lyra.cooked} spaces={lyra.spaces}
       />
     ) : (
       <Today
-        tasks={lyra.tasks} meter={meter} messages={lyra.messages} focus={focus} hasKey={hasKey} typing={lyra.busy} asks={asks}
+        tasks={tasks} meter={meter} spaces={lyra.spaces} activeSpace={lyra.activeSpace} messages={lyra.messages} focus={focus} hasKey={hasKey} typing={lyra.busy} asks={asks}
         onLockIn={lockIn} onShowFocus={() => setShowFocus(true)} onCall={callLyra} onChat={openChat}
         onList={() => goTo('list')} onKeys={() => openYou('setup')}
         waiting={lyra.proposals.filter((p) => p.status === 'proposed').length}

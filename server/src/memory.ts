@@ -27,17 +27,20 @@ export interface Memory {
   pinned: boolean;
   /** Waiting for a yes, because automatic memory is set to ask first. */
   pending: boolean;
+  /** The space it belongs to. null means it applies everywhere. */
+  spaceId: string | null;
 }
 
 interface Row {
   id: string; text: string; kind: MemoryKind; category: string; source: MemorySource; source_ref: string | null;
   created_at: number; updated_at: number | null; expires_at: number | null; pinned: number; pending: number;
+  space_id: string | null;
 }
 
 const toMemory = (r: Row): Memory => ({
   id: r.id, text: r.text, kind: r.kind, category: r.category, source: r.source, sourceRef: r.source_ref,
   createdAt: r.created_at, updatedAt: r.updated_at ?? r.created_at, expiresAt: r.expires_at,
-  pinned: r.pinned === 1, pending: r.pending === 1,
+  pinned: r.pinned === 1, pending: r.pending === 1, spaceId: r.space_id ?? null,
 });
 
 export interface NewMemory {
@@ -51,6 +54,8 @@ export interface NewMemory {
   pinned?: boolean;
   /** Waits for a yes before Lyra uses it. */
   pending?: boolean;
+  /** Which space it belongs to. Leave empty for "everywhere". */
+  spaceId?: string | null;
 }
 
 export type AddOutcome =
@@ -167,18 +172,18 @@ export class Memories {
     const memory: Memory = {
       id: randomUUID(), text, kind, category: (input.category ?? '').trim().toLowerCase().slice(0, 30),
       source: input.source ?? 'user', sourceRef: input.sourceRef ?? null, createdAt: now, updatedAt: now,
-      expiresAt, pinned: input.pinned ?? false, pending: input.pending ?? false,
+      expiresAt, pinned: input.pinned ?? false, pending: input.pending ?? false, spaceId: input.spaceId ?? null,
     };
     this.db.exec('BEGIN IMMEDIATE');
     try {
       if (options.replaces) this.forget(options.replaces, now);
       this.db
         .prepare(
-          `INSERT INTO memories (id, text, kind, category, source, source_ref, created_at, updated_at, expires_at, pinned, pending)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO memories (id, text, kind, category, source, source_ref, created_at, updated_at, expires_at, pinned, pending, space_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(memory.id, memory.text, memory.kind, memory.category, memory.source, memory.sourceRef, memory.createdAt,
-          memory.updatedAt, memory.expiresAt, memory.pinned ? 1 : 0, memory.pending ? 1 : 0);
+          memory.updatedAt, memory.expiresAt, memory.pinned ? 1 : 0, memory.pending ? 1 : 0, memory.spaceId);
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -234,17 +239,22 @@ export class Memories {
    * The notes worth putting in front of the model for this message: what they pinned,
    * how they like things, what matches what they just said, then the newest, within a size limit.
    */
-  relevant(query: string, options: { maxChars?: number; now?: number } = {}): { memories: Memory[]; hidden: number } {
+  relevant(
+    query: string,
+    options: { maxChars?: number; now?: number; visible?: (m: Memory) => boolean } = {},
+  ): { memories: Memory[]; hidden: number } {
     const now = options.now ?? Date.now();
     const maxChars = options.maxChars ?? 3000;
-    const all = this.list({ now });
+    const visible = options.visible ?? (() => true);
+    // Notes from a space that is out of view are not "left out" for size, they are simply not part of this.
+    const all = this.list({ now }).filter(visible);
     const picked = new Map<string, Memory>();
     const take = (m: Memory) => {
       if (!picked.has(m.id)) picked.set(m.id, m);
     };
     all.filter((m) => m.pinned).forEach(take);
     all.filter((m) => m.kind === 'preference').slice(-8).forEach(take);
-    this.search(query, 10, now).forEach(take);
+    this.search(query, 10, now).filter(visible).forEach(take);
     [...all].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8).forEach(take);
 
     const chosen: Memory[] = [];

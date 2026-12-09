@@ -13,6 +13,7 @@ import { budget, DEFAULT_DAILY_REQUESTS } from './budget.ts';
 import { DEFAULT_ROUTER, MAX_POOL, type RouterSettings } from './router.ts';
 import { DEFAULT_COOKED, type CookedSettings } from './cooked.ts';
 import { MEMORY_KINDS } from './memory.ts';
+import { MAX_INSTRUCTIONS, MAX_NAME, SPACE_TEMPLATES, SpaceError } from './spaces.ts';
 import { PlanError, Proposals } from './proposals.ts';
 import { Backup, Cloud } from './cloud.ts';
 import type { Config } from './config.ts';
@@ -97,6 +98,8 @@ const Bodies = {
     repeat: repeat.optional(), timeZone,
     /** Lets a retried request (a flaky connection, a second tap) be recognised and not saved twice. */
     clientId: z.string().trim().min(8).max(64).optional(),
+    /** Which space it goes in. Left out means the space you are in; null means no space. */
+    spaceId: z.string().max(64).nullable().optional(),
   }),
   taskPatch: z.object({
     title: z.string().trim().min(1).max(200).optional(),
@@ -105,7 +108,17 @@ const Bodies = {
     done: z.boolean().optional(),
     repeat: repeat.optional(),
     timeZone,
+    spaceId: z.string().max(64).nullable().optional(),
   }),
+  space: z.object({
+    name: z.string().trim().min(1).max(MAX_NAME).optional(),
+    instructions: z.string().max(MAX_INSTRUCTIONS).optional(),
+    template: z.string().max(30).optional(),
+    shared: z.boolean().optional(),
+  }),
+  spaceOrder: z.object({ ids: z.array(z.string().max(64)).max(50) }),
+  spaceActive: z.object({ id: z.string().max(64).nullable() }),
+  spaceRemove: z.object({ items: z.enum(['move', 'delete']).default('move') }),
   memory: z.object({
     text: z.string().trim().min(3).max(200),
     kind: z.enum(MEMORY_KINDS).optional(),
@@ -391,6 +404,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     autoMemory: store.getSetting('autoMemory', 'on'),
     routines: store.routines(),
     cooked: store.getSetting<CookedSettings>('cooked', DEFAULT_COOKED),
+    ...spaceState(),
   }));
 
   app.get('/api/ws', { websocket: true }, (socket, request) => {
@@ -563,6 +577,77 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     return input;
   });
 
+  // --- spaces ---
+
+  const spaceState = () => ({ spaces: store.spaces.list({ includeArchived: true }), activeSpace: store.activeSpace() });
+  const announceSpaces = () => hub.broadcast({ type: 'spaces', ...spaceState() });
+  const guard = <T>(fn: () => T): T => {
+    try {
+      return fn();
+    } catch (error) {
+      if (error instanceof SpaceError) throw new HttpError(400, error.message);
+      throw error;
+    }
+  };
+
+  app.get('/api/spaces', async () => ({ ...spaceState(), templates: SPACE_TEMPLATES }));
+
+  app.post('/api/spaces', async (request, reply) => {
+    const space = guard(() => store.spaces.create(body(Bodies.space, request)));
+    announceSpaces();
+    return reply.status(201).send({ space });
+  });
+
+  // Registered before :id so "order" and "active" are not read as ids.
+  app.put('/api/spaces/order', async (request) => {
+    store.spaces.reorder(body(Bodies.spaceOrder, request).ids);
+    announceSpaces();
+    return spaceState();
+  });
+
+  app.put('/api/spaces/active', async (request) => {
+    const { id } = body(Bodies.spaceActive, request);
+    if (id !== null && !store.spaces.get(id)) throw new HttpError(404, 'That space does not exist.');
+    if (id !== null && store.spaces.get(id)!.archivedAt !== null) throw new HttpError(400, 'Bring that space back from the archive first.');
+    store.setSetting('activeSpace', id);
+    announceSpaces();
+    return spaceState();
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/spaces/:id', async (request) => {
+    const space = guard(() => store.spaces.update(request.params.id, body(Bodies.space.omit({ template: true }), request)));
+    if (!space) throw new HttpError(404, 'No such space.');
+    announceSpaces();
+    return { space };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/spaces/:id/archive', async (request) => {
+    const space = store.spaces.archive(request.params.id, true);
+    if (!space) throw new HttpError(404, 'No such space.');
+    // Leaving it for All, so coming back from the archive later does not pull you into it.
+    if (store.getSetting<string | null>('activeSpace', null) === space.id) store.setSetting('activeSpace', null);
+    announceSpaces();
+    return { space };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/spaces/:id/restore', async (request) => {
+    const space = store.spaces.archive(request.params.id, false);
+    if (!space) throw new HttpError(404, 'No such space.');
+    announceSpaces();
+    return { space };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/spaces/:id', async (request) => {
+    const { items } = query(Bodies.spaceRemove, request);
+    const moved = store.spaces.remove(request.params.id, items);
+    if (!moved) throw new HttpError(404, 'No such space.');
+    if (store.getSetting<string | null>('activeSpace', null) === request.params.id) store.setSetting('activeSpace', null);
+    announceSpaces();
+    announceTasks();
+    announceMemories();
+    return { ok: true, ...moved, items };
+  });
+
   // --- what Lyra knows ---
 
   app.get('/api/memories', async (request) => {
@@ -578,7 +663,9 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
 
   app.post('/api/memories', async (request, reply) => {
     const input = body(Bodies.memory, request);
-    const saved = store.memories.add({ ...input, source: 'user' }, { onConflict: 'save' });
+    // Notes about one project stay in the space they were written in. Facts about you apply everywhere.
+    const spaceId = input.kind === 'project' ? store.activeSpace() : null;
+    const saved = store.memories.add({ ...input, spaceId, source: 'user' }, { onConflict: 'save' });
     if (saved.status === 'full') throw new HttpError(409, 'Memory is full. Remove something first.');
     if (saved.status === 'conflict') throw new HttpError(409, 'That looks like something already saved.');
     announceMemories();
@@ -771,7 +858,10 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   app.post('/api/tasks', async (request, reply) => {
     const { timeZone: zone, ...input } = body(Bodies.task, request);
     useTimeZone(zone);
-    const { task, fresh } = store.addTaskOnce({ ...input, source: 'user' });
+    if (input.spaceId && !store.spaces.get(input.spaceId)) throw new HttpError(404, 'That space does not exist.');
+    // Left out means "in the space I'm in".
+    const spaceId = input.spaceId === undefined ? store.activeSpace() : input.spaceId;
+    const { task, fresh } = store.addTaskOnce({ ...input, spaceId, source: 'user' });
     if (fresh) announceTasks();
     return reply.status(fresh ? 201 : 200).send({ task });
   });
@@ -779,6 +869,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   app.patch<{ Params: { id: string } }>('/api/tasks/:id', async (request) => {
     const { timeZone: zone, ...patch } = body(Bodies.taskPatch, request);
     useTimeZone(zone);
+    if (patch.spaceId && !store.spaces.get(patch.spaceId)) throw new HttpError(404, 'That space does not exist.');
     const task = store.updateTask(request.params.id, patch);
     if (!task) throw new HttpError(404, 'No such task.');
     announceTasks();

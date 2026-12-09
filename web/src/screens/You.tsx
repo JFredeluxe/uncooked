@@ -10,7 +10,8 @@ import { dayName, dueLabel, timeZone, usd } from '../format.ts';
 import { saveStartScreen, startScreen, type StartOn } from '../hooks.ts';
 import { Icon } from '../icons.tsx';
 import { installer, isInstalled } from '../install.ts';
-import type { Call, Catalog, CookedSettings, Device, Keys, Memory, Route, Routines, Spend } from '../types.ts';
+import type { Call, Catalog, CookedSettings, Device, Keys, Memory, Route, Routines, Space, Spend } from '../types.ts';
+import { SpacesManager } from './Spaces.tsx';
 import { BackupStatus, BudgetNotice, Usage } from './Usage.tsx';
 import { VERSION_LABEL } from '../version.ts';
 
@@ -762,11 +763,12 @@ interface Props {
   pendingMemories: Memory[];
   autoMemory: 'on' | 'ask' | 'off';
   cooked: CookedSettings;
+  spaces: Space[];
   routines: Routines;
 }
 
 export function You({
-  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, pushKey, upcomingCalls, memories, pendingMemories, autoMemory, cooked, routines,
+  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, pushKey, upcomingCalls, memories, pendingMemories, autoMemory, cooked, spaces, routines,
 }: Props) {
   const toast = useToast();
   const clear = () =>
@@ -785,6 +787,11 @@ export function You({
             <section>
               <h2>Routines</h2>
               <RoutineRows routines={routines} />
+            </section>
+            <section>
+              <h2>Spaces</h2>
+              <SpacesManager spaces={spaces} />
+              <p className="small muted note">Each space keeps its own tasks and instructions for Lyra. All shows everything.</p>
             </section>
             <section>
               <h2>Cooked Meter</h2>

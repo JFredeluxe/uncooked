@@ -6,9 +6,10 @@ import { countdown, dayName, dueLabel, sortTasks, timeZone, clock } from '../for
 import { useNow } from '../hooks.ts';
 import { Icon, type IconName } from '../icons.tsx';
 import { focusLabel, focusProgress } from '../components/Focus.tsx';
+import { SpaceBar } from '../components/SpaceBar.tsx';
 import { LyraMark, Pane, useToast } from '../components/ui.tsx';
 import { splitTexts } from '../texts.ts';
-import type { Call, Meter, Message, Task } from '../types.ts';
+import type { Call, Meter, Message, Space, Task } from '../types.ts';
 
 export interface Ask {
   icon: IconName;
@@ -116,10 +117,12 @@ interface Props {
   onKeys: () => void;
   /** How many plans from Lyra are waiting for a yes. */
   waiting?: number;
+  spaces: Space[];
+  activeSpace: string | null;
 }
 
 export function Today({
-  tasks, meter, messages, focus, hasKey, typing, asks, onLockIn, onShowFocus, onCall, onChat, onList, onKeys, waiting = 0,
+  tasks, meter, messages, focus, hasKey, typing, asks, onLockIn, onShowFocus, onCall, onChat, onList, onKeys, waiting = 0, spaces, activeSpace,
 }: Props) {
   const now = useNow(60_000); // things become overdue while the app sits open
   const groups = sortTasks(tasks);
@@ -147,6 +150,8 @@ export function Today({
           </span>
         )}
       </header>
+
+      <SpaceBar spaces={spaces} active={activeSpace} />
 
       {meter.enabled && <Uncook meter={meter} onLockIn={onLockIn} hasFocus={Boolean(focus)} />}
 

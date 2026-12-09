@@ -2,6 +2,7 @@
 // matters to this message goes in front of the model, inside a size limit, and it is
 // told when something was left out so it never presents a partial list as the whole.
 import { contentWords } from './memory.ts';
+import { visibleIn } from './spaces.ts';
 import type { Store } from './store.ts';
 import type { Memory, Message, Task } from './types.ts';
 
@@ -51,8 +52,12 @@ export function pickTasks(tasks: Task[], query: string, now: number, limit: numb
 }
 
 export function pickContext(store: Store, query: string, now = Date.now(), budget: ContextBudget = DEFAULT_BUDGET): Picked {
-  const t = pickTasks(store.listTasks(), query, now, budget.tasks);
-  const m = store.memories.relevant(query, { maxChars: budget.memoryChars, now });
+  // Only what is in the current space (plus shared spaces and things with no space) is put in front of the model.
+  const active = store.activeSpace();
+  const spaces = store.spaces.list({ includeArchived: true });
+  const inScope = (spaceId: string | null) => visibleIn(active, spaces, spaceId);
+  const t = pickTasks(store.listTasks().filter((task) => inScope(task.spaceId)), query, now, budget.tasks);
+  const m = store.memories.relevant(query, { maxChars: budget.memoryChars, now, visible: (memory) => inScope(memory.spaceId) });
   return { tasks: t.tasks, tasksHidden: t.hidden, memories: m.memories, memoriesHidden: m.hidden };
 }
 

@@ -17,7 +17,7 @@ const EMPTY: Data = {
   logos: { mistral: null, openrouter: null },
   ringing: null, upcomingCalls: [], pushKey: '', memories: [], pendingMemories: [], autoMemory: 'on', proposals: [],
   routines: { reminders: { on: true, lead: 30 }, dailyCall: { on: false, time: '08:00' } },
-  cooked: DEFAULT_COOKED,
+  cooked: DEFAULT_COOKED, spaces: [], activeSpace: null,
 };
 
 function upsert(list: Message[], message: Message): Message[] {
@@ -47,6 +47,7 @@ function reduce(data: Data, change: Change): Data {
     }
     case 'routines': return { ...data, routines: change.routines };
     case 'cooked': return { ...data, cooked: change.cooked };
+    case 'spaces': return { ...data, spaces: change.spaces, activeSpace: change.activeSpace };
     case 'call': {
       const { call, upcoming } = change;
       const ringing = call.status === 'ringing' ? call : data.ringing?.id === call.id ? null : data.ringing;

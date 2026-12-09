@@ -145,7 +145,8 @@ export function runTool(
     case 'add_task': {
       const args = parsed.data as z.infer<typeof SCHEMAS.add_task.params>;
       if (args.repeat && !args.due) return { result: { error: 'A repeating task needs a due date to start from.' } };
-      const { task, fresh } = store.addTaskOnce({ ...args, source: 'lyra' }, { avoidTwin: true });
+      // New tasks land in the space they are in.
+      const { task, fresh } = store.addTaskOnce({ ...args, source: 'lyra', spaceId: store.activeSpace() }, { avoidTwin: true });
       if (!fresh) return { result: { ok: true, note: 'That task is already on the list.', task: brief(task) } };
       return done('task_added', task);
     }
@@ -212,6 +213,8 @@ export function runTool(
         {
           text: args.fact, kind: args.kind, category: args.category, expiresInDays: args.expires_in_days,
           source: 'lyra', sourceRef: context.messageId ?? null, pending: mode === 'ask',
+          // Facts about them apply everywhere. Notes about one project belong to the space it is in.
+          spaceId: args.kind === 'project' ? store.activeSpace() : null,
         },
         { onConflict: 'hold', replaces: args.replaces },
       );
@@ -257,7 +260,7 @@ export function runTool(
       const { query } = parsed.data as z.infer<typeof SCHEMAS.recall.params>;
       return {
         result: {
-          notes: store.memories.search(query, 8).map((m) => ({ id: m.id, text: m.text, kind: m.kind, category: m.category || undefined })),
+          notes: store.memories.search(query, 20).filter((m) => store.inScope(m.spaceId)).slice(0, 8).map((m) => ({ id: m.id, text: m.text, kind: m.kind, category: m.category || undefined })),
         },
       };
     }
@@ -270,7 +273,7 @@ export function runTool(
     }
     case 'list_tasks': {
       const args = parsed.data as z.infer<typeof SCHEMAS.list_tasks.params>;
-      return { result: { tasks: store.listTasks().filter((t) => args.include_done || !t.done).map(brief) } };
+      return { result: { tasks: store.listTasks().filter((t) => store.inScope(t.spaceId) && (args.include_done || !t.done)).map(brief) } };
     }
   }
 }

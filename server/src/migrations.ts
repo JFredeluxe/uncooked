@@ -169,6 +169,27 @@ export const MIGRATIONS: Migration[] = [
       db.exec('ALTER TABLE messages ADD COLUMN route_note TEXT');
     },
   },
+  {
+    version: 6,
+    name: 'spaces: school, work and the rest, each with its own tasks and instructions',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS spaces (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          instructions TEXT NOT NULL DEFAULT '',
+          template TEXT,
+          position INTEGER NOT NULL,
+          shared INTEGER NOT NULL DEFAULT 0,
+          archived_at INTEGER,
+          created_at INTEGER NOT NULL
+        );
+        ALTER TABLE tasks ADD COLUMN space_id TEXT;
+        ALTER TABLE memories ADD COLUMN space_id TEXT;
+        CREATE INDEX IF NOT EXISTS tasks_space ON tasks(space_id);
+      `);
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS.at(-1)!.version;

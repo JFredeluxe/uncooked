@@ -71,6 +71,8 @@ export interface Task {
   /** Who made it, and where in a document it was read from, when that applies. */
   source: TaskSource;
   sourceRef: string | null;
+  /** The space it belongs to. null means it shows everywhere. */
+  spaceId: string | null;
 }
 
 export type Repeat = '' | 'daily' | 'weekdays' | 'weekly' | 'monthly';

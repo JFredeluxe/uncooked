@@ -4,6 +4,9 @@ export type {
 } from '../../server/src/types.ts';
 import type { Call, Device, Memory, Message, ModelGroup, Proposal, Route, Routines, Task } from '../../server/src/types.ts';
 import type { CookedSettings } from '../../server/src/cooked.ts';
+import type { Space } from '../../server/src/spaces.ts';
+
+export type { Space, SpaceTemplate } from '../../server/src/spaces.ts';
 
 export type { CookedSettings, Meter } from '../../server/src/cooked.ts';
 
@@ -40,6 +43,10 @@ export interface Snapshot {
   routines: Routines;
   /** How the Cooked Meter is set up. */
   cooked: CookedSettings;
+  /** Every space, archived ones last-seen included. */
+  spaces: Space[];
+  /** The space you are in, or null for All. */
+  activeSpace: string | null;
 }
 
 export interface Catalog {
@@ -66,6 +73,7 @@ export type ServerEvent =
   | { type: 'memories'; memories: Memory[]; pending?: Memory[] }
   | { type: 'proposal'; proposal: Proposal }
   | { type: 'cooked'; cooked: CookedSettings }
+  | { type: 'spaces'; spaces: Space[]; activeSpace: string | null }
   | { type: 'routines'; routines: Routines };
 
 export interface Photo {

@@ -196,7 +196,7 @@ describe('what Lyra gets to see', () => {
   it('shows late tasks, ones they mention, and ones coming up, and says how many it left out', () => {
     const now = Date.parse('2027-01-05T08:00:00Z');
     const task = (id: string, title: string, due: string | null, createdAt = 1): Task =>
-      ({ id, title, note: '', due, done: false, repeat: '', doneAt: null, createdAt, source: 'user', sourceRef: null });
+      ({ id, title, note: '', due, done: false, repeat: '', doneAt: null, createdAt, source: 'user', sourceRef: null, spaceId: null });
     const tasks = [
       task('late', 'Parking ticket', '2027-01-01'),
       task('soon', 'Lab report', '2027-01-08'),
