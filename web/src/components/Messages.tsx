@@ -1,10 +1,10 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { api, errorText } from '../api.ts';
-import { clock, dayName, dueLabel } from '../format.ts';
-import { Icon, Ticks } from '../icons.tsx';
-import type { Action, Call, Message, Pending, Task } from '../types.ts';
+import { clock, dayName, dueLabel, timeZone } from '../format.ts';
+import { Icon, Ticks, type IconName } from '../icons.tsx';
+import type { Action, Call, Memory, Message, Pending, Routines, Task } from '../types.ts';
 import { useToast } from './ui.tsx';
 
 const MARKDOWN: Components = {
@@ -34,72 +34,118 @@ const ACTION_TITLES: Record<Action['type'], string> = {
   task_updated: 'Updated',
   task_done: 'Marked done',
   call_scheduled: 'Call set',
+  focus_started: 'Locked in',
+  daily_set: 'Daily rundown',
+  remembered: 'Remembered',
+  forgot: 'Forgotten',
 };
 
-function CallCard({ action, waiting }: { action: Action; waiting: boolean }) {
+/** One thing Lyra did, with a way to take it back. */
+function Card({ icon, title, detail, faded, button }: {
+  icon: IconName; title: string; detail: string; faded?: boolean; button?: { label: string; run: () => Promise<unknown> };
+}) {
   const toast = useToast();
   return (
-    <div className={waiting ? 'card' : 'card undone'}>
-      <span className="card-icon"><Icon name="phone" size={22} /></span>
+    <div className={faded ? 'card undone' : 'card'}>
+      <span className="card-icon"><Icon name={icon} size={22} /></span>
       <span className="card-text">
-        <strong>{action.title}</strong>
-        <span className="muted small">
-          {waiting && action.due ? `${ACTION_TITLES.call_scheduled}, ${dueLabel(action.due)}` : 'No longer waiting to ring'}
-        </span>
+        <strong>{title}</strong>
+        <span className="muted small">{detail}</span>
       </span>
-      {waiting && (
-        <button type="button" className="pill" onClick={() => api('DELETE', `/api/calls/${action.taskId}`).catch((e) => toast(errorText(e)))}>
-          Cancel
+      {button && (
+        <button type="button" className="pill" onClick={() => void button.run().catch((e) => toast(errorText(e)))}>
+          {button.label}
         </button>
       )}
     </div>
   );
 }
 
-function ActionCard({ action, task }: { action: Action; task: Task | undefined }) {
-  const toast = useToast();
-  const undone = !task || (action.type === 'task_done' && !task.done);
-  const undo = async () => {
-    try {
-      if (action.type === 'task_added') await api('DELETE', `/api/tasks/${action.taskId}`);
-      else await api('PATCH', `/api/tasks/${action.taskId}`, { done: false });
-    } catch (error) {
-      toast(errorText(error));
-    }
-  };
+interface Known {
+  tasks: Task[];
+  calls: Call[];
+  memories: Memory[];
+  routines: Routines;
+}
+
+function ActionCard({ action, known }: { action: Action; known: Known }) {
+  const { type, taskId } = action;
+
+  if (type === 'call_scheduled') {
+    const waiting = known.calls.some((c) => c.id === taskId);
+    return (
+      <Card
+        icon="phone" title={action.title} faded={!waiting}
+        detail={waiting && action.due ? `Call set, ${dueLabel(action.due)}` : 'No longer waiting to ring'}
+        button={waiting ? { label: 'Cancel', run: () => api('DELETE', `/api/calls/${taskId}`) } : undefined}
+      />
+    );
+  }
+  if (type === 'focus_started') {
+    const running = known.calls.some((c) => c.id === taskId);
+    return (
+      <Card
+        icon="timer" title={action.title} faded={!running}
+        detail={running && action.due ? `Locked in until ${clock(new Date(action.due))}` : 'Lock-in over'}
+        button={running ? { label: 'End', run: () => api('DELETE', '/api/focus') } : undefined}
+      />
+    );
+  }
+  if (type === 'daily_set') {
+    const { on, time } = known.routines.dailyCall;
+    const [hours = 0, minutes = 0] = time.split(':').map(Number);
+    return (
+      <Card
+        icon="sun" title="Daily rundown call" faded={!on}
+        detail={on ? `On, every day at ${clock(new Date(2000, 0, 1, hours, minutes))}` : 'Off'}
+        button={on ? {
+          label: 'Turn off',
+          run: () => api('PUT', '/api/routines', { dailyCall: { on: false, time }, timeZone: timeZone() }),
+        } : undefined}
+      />
+    );
+  }
+  if (type === 'remembered' || type === 'forgot') {
+    const kept = known.memories.some((m) => m.id === taskId);
+    const forgot = type === 'forgot';
+    return (
+      <Card
+        icon="bookmark" title={action.title} faded={forgot ? !kept : !kept}
+        detail={forgot ? (kept ? 'Back in memory' : 'Forgotten') : kept ? 'Lyra will remember this' : 'Removed from memory'}
+        button={forgot
+          ? kept ? undefined : { label: 'Keep it', run: () => api('POST', `/api/memories/${taskId}/restore`) }
+          : kept ? { label: 'Forget', run: () => api('DELETE', `/api/memories/${taskId}`) } : undefined}
+      />
+    );
+  }
+
+  const task = known.tasks.find((t) => t.id === taskId);
+  const undone = !task || (type === 'task_done' && !task.done);
   const due = task ? task.due : action.due;
   return (
-    <div className={undone ? 'card undone' : 'card'}>
-      <span className="card-icon"><Icon name={action.type === 'task_done' ? 'check' : 'calendar'} size={22} /></span>
-      <span className="card-text">
-        <strong>{task?.title ?? action.title}</strong>
-        <span className="muted small">
-          {undone
-            ? task ? 'Back on your list' : 'Removed from your list'
-            : `${ACTION_TITLES[action.type]}${due ? `, ${dueLabel(due)}` : ' on your list'}`}
-        </span>
-      </span>
-      {!undone && action.type !== 'task_updated' && (
-        <button type="button" className="pill" onClick={undo}>Undo</button>
-      )}
-    </div>
+    <Card
+      icon={type === 'task_done' ? 'check' : 'calendar'} title={task?.title ?? action.title} faded={undone}
+      detail={undone
+        ? task ? 'Back on your list' : 'Removed from your list'
+        : `${ACTION_TITLES[type]}${due ? `, ${dueLabel(due)}` : ' on your list'}${task.repeat && type !== 'task_done' ? ', repeats' : ''}`}
+      button={undone || type === 'task_updated' ? undefined : {
+        label: 'Undo',
+        run: () => type === 'task_added'
+          ? api('DELETE', `/api/tasks/${taskId}`)
+          : api('PATCH', `/api/tasks/${taskId}`, { done: false, timeZone: timeZone() }),
+      }}
+    />
   );
 }
 
-const Reply = memo(function Reply({ message, tasks, calls, latest, onRetry }: {
-  message: Message; tasks: Task[]; calls: Call[]; latest: boolean; onRetry: (id: string) => void;
+const Reply = memo(function Reply({ message, known, latest, fresh, onRetry }: {
+  message: Message; known: Known; latest: boolean; fresh: boolean; onRetry: (id: string) => void;
 }) {
   const { text, status, actions } = message;
   const typing = status === 'streaming' && !text;
   return (
-    <div className="turn lyra">
-      {actions.map((action, index) =>
-        action.type === 'call_scheduled' ? (
-          <CallCard key={index} action={action} waiting={calls.some((c) => c.id === action.taskId)} />
-        ) : (
-          <ActionCard key={index} action={action} task={tasks.find((t) => t.id === action.taskId)} />
-        ),
-      )}
+    <div className={fresh ? 'turn lyra fresh' : 'turn lyra'}>
+      {actions.map((action, index) => <ActionCard key={index} action={action} known={known} />)}
       {typing && (
         <div className="bubble in typing" role="status" aria-label="Lyra is typing"><i /><i /><i /></div>
       )}
@@ -133,14 +179,19 @@ interface Props {
   pending: Pending[];
   tasks: Task[];
   calls: Call[];
+  memories: Memory[];
+  routines: Routines;
   empty: ReactNode;
   onOpenPhoto: (url: string) => void;
   onResend: (item: Pending) => void;
   onDiscard: (clientId: string) => void;
 }
 
-export function Messages({ messages, pending, tasks, calls, empty, onOpenPhoto, onResend, onDiscard }: Props) {
+export function Messages({ messages, pending, tasks, calls, memories, routines, empty, onOpenPhoto, onResend, onDiscard }: Props) {
   const toast = useToast();
+  const known = useMemo(() => ({ tasks, calls, memories, routines }), [tasks, calls, memories, routines]);
+  // Only messages that arrive while you watch settle into place.
+  const openedAt = useRef(Date.now());
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -202,7 +253,10 @@ export function Messages({ messages, pending, tasks, calls, empty, onOpenPhoto, 
               <Fragment key={message.id}>
                 {divider}
                 {message.role === 'assistant' ? (
-                  <Reply message={message} tasks={tasks} calls={calls} latest={message.id === lastReplyId} onRetry={retry} />
+                  <Reply
+                    message={message} known={known} latest={message.id === lastReplyId} onRetry={retry}
+                    fresh={message.createdAt > openedAt.current}
+                  />
                 ) : (
                   <div className="turn you">
                     <Photos urls={message.images.map((id) => `/api/images/${id}`)} onOpen={onOpenPhoto} />

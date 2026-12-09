@@ -1,24 +1,52 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type MouseEvent } from 'react';
 import { api, errorText } from '../api.ts';
-import { dueLabel, sortTasks, toDue } from '../format.ts';
+import { doneToday, dueLabel, REPEAT_NAMES, sortTasks, timeZone, toDue } from '../format.ts';
 import { Icon } from '../icons.tsx';
-import type { Task } from '../types.ts';
+import type { Repeat, Task } from '../types.ts';
 import { ConfirmButton, Modal, useToast } from './ui.tsx';
+
+/** A small burst from the tick you just tapped. */
+function celebrate(from: HTMLElement): void {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = from.getBoundingClientRect();
+  const burst = document.createElement('span');
+  burst.className = 'burst';
+  burst.setAttribute('aria-hidden', 'true');
+  burst.style.left = `${box.left + box.width / 2}px`;
+  burst.style.top = `${box.top + box.height / 2}px`;
+  for (let i = 0; i < 10; i++) {
+    const spark = document.createElement('i');
+    spark.style.setProperty('--turn', `${i * 36}deg`);
+    burst.append(spark);
+  }
+  // Inside the open sheet, or it would be drawn underneath it.
+  (from.closest('dialog') ?? document.body).append(burst);
+  window.setTimeout(() => burst.remove(), 700);
+}
 
 function Row({ task, late }: { task: Task; late?: boolean }) {
   const toast = useToast();
   const run = (promise: Promise<unknown>) => promise.catch((error) => toast(errorText(error)));
+  const toggle = (event: MouseEvent<HTMLButtonElement>) => {
+    if (!task.done) celebrate(event.currentTarget);
+    void run(api('PATCH', `/api/tasks/${task.id}`, { done: !task.done, timeZone: timeZone() }));
+  };
   return (
     <li className={task.done ? 'task done' : 'task'}>
       <button
         type="button" className="tick" role="checkbox" aria-checked={task.done} aria-label={task.title}
-        onClick={() => run(api('PATCH', `/api/tasks/${task.id}`, { done: !task.done }))}
+        onClick={toggle}
       >
         {task.done && <Icon name="check" size={14} />}
       </button>
       <span className="task-text">
         <span className="task-title">{task.title}</span>
-        {task.due && <span className={late ? 'small late' : 'small muted'}>{dueLabel(task.due)}</span>}
+        {task.due && (
+          <span className={late ? 'small late' : 'small muted'}>
+            {dueLabel(task.due)}
+            {task.repeat && <span className="repeats"><Icon name="repeat" size={11} /> {REPEAT_NAMES[task.repeat]}</span>}
+          </span>
+        )}
         {task.note && <span className="small muted">{task.note}</span>}
       </span>
       <ConfirmButton
@@ -36,14 +64,18 @@ function AddTask() {
   const [title, setTitle] = useState('');
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
+  const [repeat, setRepeat] = useState<Repeat>('');
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     try {
-      await api('POST', '/api/tasks', { title: title.trim(), due: toDue(date, time) });
+      await api('POST', '/api/tasks', {
+        title: title.trim(), due: toDue(date, time), repeat: date ? repeat : '', timeZone: timeZone(),
+      });
       setTitle('');
       setDate('');
       setTime('');
+      setRepeat('');
     } catch (error) {
       toast(errorText(error));
     }
@@ -58,6 +90,11 @@ function AddTask() {
       <div className="when">
         <input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Due date" />
         <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label="Due time" disabled={!date} />
+      </div>
+      <div className="when">
+        <select value={date ? repeat : ''} onChange={(e) => setRepeat(e.target.value as Repeat)} aria-label="Repeat" disabled={!date}>
+          {Object.entries(REPEAT_NAMES).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        </select>
         <button className="pill" disabled={!title.trim()}>Add</button>
       </div>
     </form>
@@ -77,11 +114,13 @@ function Section({ title, tasks, late }: { title: string; tasks: Task[]; late?: 
 export function TasksSheet({ open, tasks, onClose }: { open: boolean; tasks: Task[]; onClose: () => void }) {
   const groups = sortTasks(tasks);
   const nothing = tasks.every((t) => t.done);
+  const wins = doneToday(tasks);
   return (
     <Modal open={open} onClose={onClose} label="Your list" className="sheet">
       <header className="sheet-head">
         <button type="button" className="icon-button" aria-label="Back to chat" onClick={onClose}><Icon name="back" /></button>
         <h2>Your list</h2>
+        {wins > 0 && <span className="wins">{wins} done today</span>}
       </header>
       <div className="sheet-body">
         <AddTask />

@@ -1,5 +1,5 @@
 // Keeps the app opening instantly. Chats and photos (/api) are never cached.
-const CACHE = 'uncooked-v2';
+const CACHE = 'uncooked-v3';
 
 self.addEventListener('install', () => self.skipWaiting());
 
@@ -37,10 +37,18 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-// --- calls ---
+// --- calls and reminders ---
 
 self.addEventListener('push', (event) => {
   const call = event.data?.json() ?? {};
+  if (call.type === 'nudge') {
+    event.waitUntil(
+      self.registration.showNotification(call.title, {
+        tag: `nudge-${call.id}`, body: call.body, icon: '/icons/icon-192.png', data: { id: call.id, ringing: false },
+      }),
+    );
+    return;
+  }
   const tag = `call-${call.id}`;
   const base = { tag, icon: '/icons/icon-192.png', data: { id: call.id, ringing: call.type === 'ring' } };
   const about = call.reason ? `About ${call.reason}` : '';

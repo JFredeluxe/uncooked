@@ -1,4 +1,4 @@
-import type { Model, Task } from './types.ts';
+import type { Model, Repeat, Task } from './types.ts';
 
 /** Works on plain http too, where crypto.randomUUID is not available. */
 export function uuid(): string {
@@ -37,8 +37,14 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 /** A date with no time means "by the end of that day, wherever you are". */
 export const dueDate = (due: string): Date => new Date(DATE_ONLY.test(due) ? `${due}T23:59:59` : due);
 
+/** Like dayName, but a bare weekday never means a day that has already gone by. */
+function dueDay(date: Date): string {
+  const days = daysFromNow(date);
+  return days < -1 && days > -7 ? `${-days} days ago` : dayName(date);
+}
+
 export const dueLabel = (due: string): string =>
-  DATE_ONLY.test(due) ? dayName(dueDate(due)) : `${dayName(dueDate(due))} at ${clock(dueDate(due))}`;
+  DATE_ONLY.test(due) ? dueDay(dueDate(due)) : `${dueDay(dueDate(due))} at ${clock(dueDate(due))}`;
 
 /** Turns the add-task form's date and time into the format the server stores. */
 export function toDue(date: string, time: string): string | null {
@@ -67,10 +73,46 @@ export function sortTasks(tasks: Task[]) {
   };
 }
 
-export function howCooked(tasks: Task[]): string {
-  const { overdue, today } = sortTasks(tasks);
-  const heat = overdue.length * 2 + today.length;
-  return heat === 0 ? 'Not cooked' : heat < 3 ? 'Kinda cooked' : 'Cooked';
+export const HEAT_LEVELS = ['Uncooked', 'Warming up', 'Kinda cooked', 'Cooked', 'Burnt'] as const;
+
+export interface Heat {
+  /** 0 is nothing pressing, 4 is on fire. */
+  level: 0 | 1 | 2 | 3 | 4;
+  name: (typeof HEAT_LEVELS)[number];
+  detail: string;
+}
+
+/** How cooked you are: late things weigh most, then today, then tomorrow. */
+export function heat(tasks: Task[]): Heat {
+  const { overdue, today, later } = sortTasks(tasks);
+  const tomorrow = later.filter((t) => daysFromNow(dueDate(t.due!)) === 1);
+  const score = overdue.length * 3 + today.length * 2 + tomorrow.length;
+  const level = score === 0 ? 0 : score < 3 ? 1 : score < 6 ? 2 : score < 10 ? 3 : 4;
+  const parts = [
+    overdue.length && `${overdue.length} overdue`,
+    today.length && `${today.length} due today`,
+    tomorrow.length && `${tomorrow.length} due tomorrow`,
+  ].filter(Boolean);
+  const next = later[0];
+  const detail = parts.length ? parts.join(', ') : next ? `Next: ${next.title}, ${dayName(dueDate(next.due!))}` : 'Nothing due';
+  return { level, name: HEAT_LEVELS[level], detail };
+}
+
+/** Tasks finished since midnight. */
+export const doneToday = (tasks: Task[]): number =>
+  tasks.filter((t) => t.done && t.doneAt !== null && daysFromNow(new Date(t.doneAt)) === 0).length;
+
+export const REPEAT_NAMES: Record<Repeat, string> = {
+  '': 'Does not repeat', daily: 'Every day', weekdays: 'Every weekday', weekly: 'Every week', monthly: 'Every month',
+};
+
+/** 04:09, or 1:04:09 for long ones. */
+export function countdown(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, '0');
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}` : `${minutes}:${seconds}`;
 }
 
 /** Two decimals, plus a third only when it carries information. */

@@ -1,15 +1,19 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react';
 import { api, errorText } from '../api.ts';
 import { shrinkPhoto } from '../format.ts';
-import { Icon } from '../icons.tsx';
+import { Icon, type IconName } from '../icons.tsx';
 import type { Model, Photo } from '../types.ts';
+import { DictationBar, useDictation } from './Dictation.tsx';
+import { useNow } from './Today.tsx';
 import { useToast } from './ui.tsx';
 
 const MAX_PHOTOS = 4;
-const QUICK = [
-  { icon: 'calendar', label: "What's due?", text: "what's due soon?" },
-  { icon: 'spark', label: 'Plan my day', text: 'help me plan my day' },
-] as const;
+
+export interface Chip {
+  icon: IconName;
+  label: string;
+  run: () => void;
+}
 
 /** Photo picking lives here so the drop zone and empty state can share it. */
 export function usePhotos() {
@@ -61,14 +65,18 @@ interface Props {
   tray: ReturnType<typeof usePhotos>;
   model: Model | null;
   busy: boolean;
+  text: string;
+  setText: Dispatch<SetStateAction<string>>;
+  chips: Chip[];
   onSend: (text: string, photos: Photo[]) => void;
   onSwitchModel: () => void;
 }
 
-export function Composer({ tray, model, busy, onSend, onSwitchModel }: Props) {
+export function Composer({ tray, model, busy, text, setText, chips, onSend, onSwitchModel }: Props) {
   const toast = useToast();
-  const [text, setText] = useState('');
   const box = useRef<HTMLTextAreaElement>(null);
+  const dictation = useDictation((heard) => setText((was) => (was.trim() ? `${was.trimEnd()} ${heard}` : heard)));
+  const now = useNow(dictation.state === 'recording' ? 250 : 60_000);
   const blind = tray.photos.length > 0 && model !== null && !model.vision;
   const hasContent = text.trim().length > 0 || tray.photos.length > 0;
   const canSend = hasContent && !blind && tray.reading === 0;
@@ -115,8 +123,8 @@ export function Composer({ tray, model, busy, onSend, onSwitchModel }: Props) {
   return (
     <div className="composer">
       <div className="chips">
-        {QUICK.map((chip) => (
-          <button type="button" className="chip" key={chip.label} onClick={() => onSend(chip.text, [])}>
+        {chips.map((chip) => (
+          <button type="button" className="chip" key={chip.label} onClick={chip.run}>
             <Icon name={chip.icon} size={16} />
             {chip.label}
           </button>
@@ -145,15 +153,15 @@ export function Composer({ tray, model, busy, onSend, onSwitchModel }: Props) {
         </ul>
       )}
 
-      <form
+      <input ref={tray.input} data-testid="photo-input" type="file" accept="image/*" multiple hidden onChange={picked} />
+      <input ref={tray.camera} type="file" accept="image/*" capture="environment" hidden onChange={picked} />
+      {dictation.state !== 'off' ? <DictationBar dictation={dictation} now={now} /> : <form
         className="input-row"
         onSubmit={(event) => {
           event.preventDefault();
           submit();
         }}
       >
-        <input ref={tray.input} data-testid="photo-input" type="file" accept="image/*" multiple hidden onChange={picked} />
-        <input ref={tray.camera} type="file" accept="image/*" capture="environment" hidden onChange={picked} />
         <button type="button" className="attach" aria-label="Add photos" title="Add photos" onClick={tray.pick}>
           <Icon name="plus" size={18} />
         </button>
@@ -161,6 +169,11 @@ export function Composer({ tray, model, busy, onSend, onSwitchModel }: Props) {
           ref={box} rows={1} value={text} placeholder="Message Lyra..." aria-label="Message Lyra" maxLength={8000}
           onChange={(event) => setText(event.target.value)} onKeyDown={onKeyDown} onPaste={onPaste}
         />
+        {!hasContent && (
+          <button type="button" className="attach" aria-label="Record a voice note" title="Record a voice note" onClick={() => void dictation.start()}>
+            <Icon name="mic" size={19} />
+          </button>
+        )}
         {busy && !hasContent ? (
           <button type="button" className="send" aria-label="Stop replying" title="Stop replying" onClick={stop}>
             <Icon name="stop" size={18} />
@@ -174,7 +187,7 @@ export function Composer({ tray, model, busy, onSend, onSwitchModel }: Props) {
             <Icon name="send" size={18} />
           </button>
         )}
-      </form>
+      </form>}
     </div>
   );
 }

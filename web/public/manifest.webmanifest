@@ -8,6 +8,11 @@
   "display": "standalone",
   "background_color": "#121020",
   "theme_color": "#121020",
+  "shortcuts": [
+    { "name": "Call Lyra", "url": "/?do=call", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Lock in", "url": "/?do=focus", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Your list", "url": "/?do=list", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+  ],
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },

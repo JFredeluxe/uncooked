@@ -107,7 +107,7 @@ try {
 
   await p.goto(`${base}/#pair=${code}`);
   await p.getByRole('button', { name: 'Pair device' }).waitFor();
-  await p.getByText('Alpha 0.1').waitFor();
+  await p.getByText('1.0', { exact: false }).first().waitFor();
   await shot(p, '01-pairing');
   await p.getByRole('button', { name: 'Pair device' }).click();
   await p.getByRole('heading', { name: 'Wake Lyra up' }).waitFor();
@@ -131,7 +131,7 @@ try {
   await p.getByRole('button', { name: 'Back to chat' }).click();
   step('saves both keys and a cap');
 
-  await p.getByRole('heading', { name: "Hey, I'm Lyra" }).waitFor();
+  await p.getByRole('heading', { name: /I'm Lyra/ }).waitFor();
   await p.locator('.toast').waitFor({ state: 'hidden', timeout: 8000 });
   await p.getByRole('button', { name: 'Take a photo' }).waitFor();
   await shot(p, '04-welcome');
@@ -222,6 +222,7 @@ try {
 
   // Second device: a computer paired by invite, kept in sync live.
   await p.getByRole('button', { name: 'Admin' }).click();
+  await p.getByRole('tab', { name: 'Devices' }).click();
   await p.getByRole('button', { name: 'Pair a new device' }).click();
   await p.getByAltText('QR code that pairs a new device').waitFor();
   const link = await p.locator('.link').textContent();
@@ -259,12 +260,14 @@ try {
 
   // Removing a device signs it out immediately.
   await p.getByRole('button', { name: 'Admin' }).click();
+  await p.getByRole('tab', { name: 'Devices' }).click();
   const remove = p.getByRole('button', { name: 'Remove Windows PC' });
   await remove.click();
   await p.getByRole('button', { name: 'Remove?' }).click();
   await d.getByRole('button', { name: 'Pair device' }).waitFor();
   step('removing a device signs it out');
 
+  await p.getByRole('tab', { name: 'Lyra' }).click();
   await p.getByRole('button', { name: 'Ring me' }).waitFor();
   await p.getByRole('button', { name: 'Back to chat' }).click();
 
@@ -322,6 +325,81 @@ try {
   await opened.close();
   step('answers from a notification link');
 
+  // The meter, then a lock-in from start to finish.
+  await p.getByRole('button', { name: /Open your list$/ }).first().waitFor();
+  await p.locator('.heat-slot').getByRole('button', { name: 'Lock in' }).click();
+  const picker2 = p.getByRole('dialog', { name: 'Lock in' });
+  await picker2.getByRole('radio', { name: '45 min' }).click();
+  await picker2.getByLabel('What are you working on?').fill('bio notes');
+  await shot(p, '20-lock-in');
+  await picker2.getByRole('button', { name: 'Start 45 minutes' }).click();
+  const timer = p.getByRole('dialog', { name: 'Lock-in timer' });
+  await timer.getByRole('timer').filter({ hasText: /^4[45]:/ }).waitFor();
+  await timer.getByText('bio notes').waitFor();
+  await shot(p, '21-focus');
+  await timer.getByRole('button', { name: 'Back to chat' }).click();
+  const strip = p.locator('.heat-slot').getByRole('button', { name: 'Locked in. Show the timer' });
+  await strip.waitFor();
+  await shot(p, '22-focus-strip');
+  await strip.click();
+  await timer.getByRole('button', { name: 'End early' }).click();
+  await timer.getByRole('button', { name: 'Tap again to end' }).click();
+  await timer.waitFor({ state: 'detached' });
+  await p.locator('.heat-slot').getByRole('button', { name: 'Lock in' }).waitFor();
+  step('locks in, shows the timer and ends early');
+
+  await say('remember that I work Tuesdays until 6');
+  await p.getByText('Lyra will remember this').waitFor();
+  await shot(p, '23-memory-card');
+  await p.getByRole('button', { name: 'Admin' }).click();
+  await p.getByRole('tab', { name: 'Lyra' }).click();
+  await p.getByRole('switch', { name: 'Daily rundown call' }).click();
+  await p.getByRole('button', { name: 'Skip call: your daily rundown' }).waitFor();
+  await p.getByRole('button', { name: 'Forget: I work Tuesdays until 6' }).waitFor();
+  await p.getByLabel('Add something Lyra should know').fill('Roommate is Sam');
+  await p.getByLabel('Add something Lyra should know').press('Enter');
+  await p.getByRole('button', { name: 'Forget: Roommate is Sam' }).waitFor();
+  await shot(p, '24-admin-lyra');
+  await p.getByRole('button', { name: 'Forget: Roommate is Sam' }).click();
+  await p.getByRole('button', { name: 'Forget?' }).click();
+  await p.getByRole('button', { name: 'Forget: Roommate is Sam' }).waitFor({ state: 'detached' });
+  await p.getByRole('switch', { name: 'Daily rundown call' }).click();
+  await p.getByRole('button', { name: 'Skip call: your daily rundown' }).waitFor({ state: 'detached' });
+  await p.getByRole('button', { name: 'Back to chat' }).click();
+  step('remembers things and manages routines');
+
+  await p.getByRole('button', { name: /^Your list/ }).click();
+  await list.getByLabel('New task').fill('Take out trash');
+  await list.getByLabel('Due date').fill(new Date(Date.now() + 3 * 864e5).toISOString().slice(0, 10));
+  await list.getByLabel('Repeat').selectOption('weekly');
+  await list.getByRole('button', { name: 'Add', exact: true }).click();
+  await list.locator('.repeats').filter({ hasText: 'Every week' }).waitFor();
+  await shot(p, '25-tasks-repeat');
+  await list.getByRole('checkbox', { name: 'Take out trash', checked: false }).click();
+  await list.getByText('2 done today').waitFor();
+  await list.getByRole('checkbox', { name: 'Take out trash', checked: false }).waitFor();
+  await list.getByRole('button', { name: 'Back to chat' }).click();
+  step('repeats a task and counts wins');
+
+  await p.getByRole('button', { name: 'Record a voice note' }).click();
+  await p.getByRole('button', { name: 'Done talking' }).and(p.locator(':enabled')).waitFor();
+  await p.waitForTimeout(2200);
+  await shot(p, '26-voice-note');
+  await p.getByRole('button', { name: 'Done talking' }).click();
+  await waitFor(async () => (await box.inputValue()) === 'what is due this week', 'the transcript');
+  await box.fill('');
+  step('turns a voice note into text');
+
+  const shortcut = await phone.newPage();
+  watch(shortcut, 'shortcut');
+  await shortcut.goto(`${base}/?do=focus`);
+  await shortcut.getByRole('dialog', { name: 'Lock in' }).waitFor();
+  assert.equal(new URL(shortcut.url()).search, '');
+  await shortcut.goto(`${base}/?do=list`);
+  await shortcut.getByRole('dialog', { name: 'Your list' }).waitFor();
+  await shortcut.close();
+  step('opens straight to a home screen shortcut');
+
   // A closed-app notification, pushed straight into the service worker.
   const cdp = await phone.newCDPSession(p);
   const registrations = [];
@@ -339,15 +417,27 @@ try {
   assert.deepEqual(shown, { title: 'Lyra is calling', body: 'About your bio lab', actions: ['Answer', 'Decline'] });
   step('shows a ringing notification');
 
+  await cdp.send('ServiceWorker.deliverPushMessage', {
+    origin: base, registrationId: registration.registrationId,
+    data: JSON.stringify({ type: 'nudge', id: 'n1', title: 'Econ quiz', body: 'Due at 11 AM, in 30 min' }),
+  });
+  await waitFor(() => p.evaluate(async () => {
+    const all = await (await navigator.serviceWorker.ready).getNotifications({ tag: 'nudge-n1' });
+    return all[0]?.title === 'Econ quiz';
+  }), 'reminder notification');
+  step('shows a reminder notification');
+
   await p.getByRole('button', { name: 'Admin' }).click();
   await p.getByRole('button', { name: 'Ring me' }).scrollIntoViewIfNeeded();
   await shot(p, '19-admin-calls');
+  await p.getByRole('tab', { name: 'Devices' }).click();
   await p.getByRole('button', { name: 'Clear chat' }).click();
   await p.getByRole('button', { name: /Tap again/ }).click();
   await p.getByRole('button', { name: 'Back to chat' }).click();
-  await p.getByRole('heading', { name: "Hey, I'm Lyra" }).waitFor();
+  await p.getByRole('heading', { name: /I'm Lyra/ }).waitFor();
+  await shot(p, '27-welcome-after');
   await p.reload();
-  await p.getByRole('heading', { name: "Hey, I'm Lyra" }).waitFor();
+  await p.getByRole('heading', { name: /I'm Lyra/ }).waitFor();
   step('clears the chat and survives a reload');
 
   // The 500 from the fake provider, the removed device's 401s, and Chromium refusing

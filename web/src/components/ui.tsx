@@ -2,8 +2,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Logos, Route } from '../types.ts';
 
-export const Orb = ({ size }: { size: number }) => (
-  <span className="orb" aria-hidden="true" style={{ width: size, height: size }} />
+/** Lyra. Her colour warms up as your deadlines close in. */
+export const Orb = ({ size, heat }: { size: number; heat?: number }) => (
+  <span className="orb" data-heat={heat} aria-hidden="true" style={{ width: size, height: size }} />
 );
 
 const Streak = ({ glow, line, width }: { glow: string; line: string; width: number }) => (

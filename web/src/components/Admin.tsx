@@ -3,10 +3,10 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent 
 import { android, type RingState } from '../android.ts';
 import { api, errorText } from '../api.ts';
 import { alertsAllowed, alertsSupported, enableAlerts } from '../call/alerts.ts';
-import { dayName, dueLabel } from '../format.ts';
+import { dayName, dueLabel, timeZone } from '../format.ts';
 import { Icon } from '../icons.tsx';
 import { installer, isInstalled } from '../install.ts';
-import type { Call, Catalog, Device, Keys, Route, Spend } from '../types.ts';
+import type { Call, Catalog, Device, Keys, Memory, Route, Routines, Spend } from '../types.ts';
 import { VERSION_LABEL } from '../version.ts';
 import { ConfirmButton, Modal, RouteBadge, useToast } from './ui.tsx';
 
@@ -274,9 +274,110 @@ function Devices({ revision }: { revision: number }) {
   );
 }
 
+function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: (on: boolean) => void }) {
+  return (
+    <button type="button" className="switch" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}>
+      <i aria-hidden="true" />
+    </button>
+  );
+}
+
+const LEADS = [
+  { value: 0, name: 'At the time' },
+  { value: 10, name: '10 minutes before' },
+  { value: 30, name: '30 minutes before' },
+  { value: 60, name: '1 hour before' },
+  { value: 1440, name: '1 day before' },
+] as const;
+
+function RoutineRows({ routines }: { routines: Routines }) {
+  const toast = useToast();
+  const { dailyCall, reminders } = routines;
+  const [time, setTime] = useState(dailyCall.time);
+  useEffect(() => setTime(dailyCall.time), [dailyCall.time]);
+  const save = (change: Partial<Routines>) =>
+    api('PUT', '/api/routines', { ...change, timeZone: timeZone() }).catch((error) => toast(errorText(error)));
+  // Saved once the picking is finished, not on every digit typed.
+  const saveTime = () => {
+    if (time && time !== dailyCall.time) void save({ dailyCall: { on: dailyCall.on, time } });
+  };
+
+  return (
+    <ul className="panel">
+      <li className="row">
+        <span className="grow">
+          Daily rundown call
+          <span className="small muted block">Lyra rings and tells you what's due.</span>
+        </span>
+        <input
+          type="time" className="time" value={time} aria-label="Time of the daily call"
+          onChange={(e) => setTime(e.target.value)} onBlur={saveTime} onKeyDown={(e) => e.key === 'Enter' && saveTime()}
+        />
+        <Switch on={dailyCall.on} label="Daily rundown call" onChange={(on) => void save({ dailyCall: { on, time: time || dailyCall.time } })} />
+      </li>
+      <li className="row">
+        <span className="grow">
+          Reminders
+          <span className="small muted block">A text and a buzz before things are due.</span>
+        </span>
+        <Switch on={reminders.on} label="Reminders" onChange={(on) => void save({ reminders: { ...reminders, on } })} />
+      </li>
+      {reminders.on && (
+        <li className="row">
+          <label className="grow" htmlFor="lead">Remind me</label>
+          <select id="lead" value={reminders.lead} onChange={(e) => void save({ reminders: { on: true, lead: Number(e.target.value) } })}>
+            {LEADS.map((lead) => <option key={lead.value} value={lead.value}>{lead.name}</option>)}
+          </select>
+        </li>
+      )}
+    </ul>
+  );
+}
+
+function Memories({ memories }: { memories: Memory[] }) {
+  const toast = useToast();
+  const [text, setText] = useState('');
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    try {
+      await api('POST', '/api/memories', { text: text.trim() });
+      setText('');
+    } catch (error) {
+      toast(errorText(error));
+    }
+  };
+  return (
+    <ul className="panel">
+      {memories.length === 0 && (
+        <li className="row muted">Nothing yet. Tell her about your classes, work hours or people and she'll keep it.</li>
+      )}
+      {memories.map((memory) => (
+        <li className="row" key={memory.id}>
+          <span className="grow wrap">{memory.text}</span>
+          <ConfirmButton
+            className="icon-button quiet" label={`Forget: ${memory.text}`} confirm="Forget?"
+            onConfirm={() => void api('DELETE', `/api/memories/${memory.id}`).catch((e) => toast(errorText(e)))}
+          >
+            <Icon name="trash" size={16} />
+          </ConfirmButton>
+        </li>
+      ))}
+      <li className="row">
+        <form className="memory-form" onSubmit={add}>
+          <input
+            value={text} onChange={(e) => setText(e.target.value)} maxLength={200}
+            placeholder="Add something she should know" aria-label="Add something Lyra should know"
+          />
+          <button className="pill" disabled={text.trim().length < 3}>Add</button>
+        </form>
+      </li>
+    </ul>
+  );
+}
+
 const RING_HELP: Record<RingState, string> = {
   off: 'Off. She only rings while the app is open.',
-  on: 'On. Rings like a real call, even when the app is closed.',
+  on: 'On. Rings and reminds you, even when the app is closed.',
   notifications: 'Almost there: allow notifications.',
   fullscreen: 'Almost there: allow full-screen alerts.',
   battery: 'On, but Android may delay calls until you allow background use.',
@@ -293,7 +394,7 @@ function PhoneRing() {
   return (
     <li className="row">
       <span className="grow">
-        Ring this phone
+        Calls and reminders on this phone
         <span className="small muted block">{RING_HELP[state]}</span>
       </span>
       {state === 'on' ? (
@@ -317,7 +418,7 @@ function Calls({ pushKey, upcoming }: { pushKey: string; upcoming: Call[] }) {
     try {
       await enableAlerts(pushKey);
       setOn(true);
-      toast('Call alerts are on for this device');
+      toast('Alerts are on for this device');
     } catch (error) {
       toast((error as Error).message);
     } finally {
@@ -335,11 +436,11 @@ function Calls({ pushKey, upcoming }: { pushKey: string; upcoming: Call[] }) {
     <ul className="panel">
       {android ? <PhoneRing /> : <li className="row">
         <span className="grow">
-          Call alerts on this device
+          Alerts on this device
           <span className="small muted block">
             {!alertsSupported()
               ? 'This browser only rings while the app is open.'
-              : on ? 'On. Lyra can buzz you when the app is closed.' : 'Off. She only rings while the app is open.'}
+              : on ? 'On. Calls and reminders arrive when the app is closed.' : 'Off. She only rings while the app is open.'}
           </span>
         </span>
         {alertsSupported() && !on && (
@@ -360,10 +461,10 @@ function Calls({ pushKey, upcoming }: { pushKey: string; upcoming: Call[] }) {
             <span className="small muted block">{dueLabel(new Date(call.at).toISOString())}</span>
           </span>
           <button
-            type="button" className="pill" aria-label={`Cancel call: ${call.reason || 'no reason'}`}
+            type="button" className="pill" aria-label={`${call.kind === 'daily' ? 'Skip' : 'Cancel'} call: ${call.reason || 'no reason'}`}
             onClick={() => api('DELETE', `/api/calls/${call.id}`).catch((e) => toast(errorText(e)))}
           >
-            Cancel
+            {call.kind === 'daily' ? 'Skip' : 'Cancel'}
           </button>
         </li>
       ))}
@@ -405,6 +506,34 @@ function Install() {
   );
 }
 
+function Backup() {
+  // The phone app's web view cannot save files; a browser can.
+  if (android) return null;
+  return (
+    <section>
+      <h3 className="section-title">Backup</h3>
+      <ul className="panel">
+        <li className="row">
+          <span className="grow">
+            Your chat, list and memories
+            <span className="small muted block">One file. API keys are not included.</span>
+          </span>
+          <a className="pill" href="/api/export" download>
+            <Icon name="download" size={14} /> Save
+          </a>
+        </li>
+      </ul>
+    </section>
+  );
+}
+
+const TABS = [
+  { id: 'lyra', name: 'Lyra' },
+  { id: 'setup', name: 'Setup' },
+  { id: 'devices', name: 'Devices' },
+] as const;
+type Tab = (typeof TABS)[number]['id'];
+
 interface Props {
   open: boolean;
   onClose: () => void;
@@ -415,10 +544,20 @@ interface Props {
   devicesRevision: number;
   pushKey: string;
   upcomingCalls: Call[];
+  memories: Memory[];
+  routines: Routines;
 }
 
-export function AdminSheet({ open, onClose, keys, spend, catalog, reloadCatalog, devicesRevision, pushKey, upcomingCalls }: Props) {
+export function AdminSheet({
+  open, onClose, keys, spend, catalog, reloadCatalog, devicesRevision, pushKey, upcomingCalls, memories, routines,
+}: Props) {
   const toast = useToast();
+  // Without a key there is only one thing worth doing here. Decided on opening,
+  // so adding that key doesn't whisk you to another tab.
+  const first: Tab = keys.mistral || keys.openrouter ? 'lyra' : 'setup';
+  const [picked, setPicked] = useState<Tab | null>(null);
+  const tab = picked ?? first;
+  useEffect(() => setPicked(open ? first : null), [open]);
   const clear = () =>
     api('DELETE', '/api/messages').then(
       () => toast('Chat cleared'),
@@ -431,40 +570,66 @@ export function AdminSheet({ open, onClose, keys, spend, catalog, reloadCatalog,
         <button type="button" className="icon-button" aria-label="Back to chat" onClick={onClose}><Icon name="back" /></button>
         <h2>Admin</h2>
       </header>
-      <div className="sheet-body">
-        <section>
-          <h3 className="section-title">API keys</h3>
-          <ul className="panel">
-            {PROVIDERS.map((p) => <KeyRow key={p.route} {...p} saved={keys[p.route]} />)}
-          </ul>
-          <p className="small muted note">Keys are encrypted on your server and are never sent back to a device.</p>
-        </section>
-        <section>
-          <h3 className="section-title">Models</h3>
-          <Models catalog={catalog} reload={reloadCatalog} />
-        </section>
-        <section>
-          <h3 className="section-title">Calls</h3>
-          <Calls pushKey={pushKey} upcoming={upcomingCalls} />
-          <p className="small muted note">Calls use your Mistral key for hearing and speaking, or OpenRouter without one.</p>
-        </section>
-        <section>
-          <h3 className="section-title">Spending</h3>
-          <Spending spend={spend} />
-          <p className="small muted note">An estimate. Your provider's dashboard has the real bill.</p>
-        </section>
-        <section>
-          <h3 className="section-title">Synced devices</h3>
-          <Devices revision={devicesRevision} />
-        </section>
-        <Install />
-        <section>
-          <h3 className="section-title">Chat history</h3>
-          <ConfirmButton className="danger" confirm="Tap again to delete every message and photo" onConfirm={clear}>
-            Clear chat
-          </ConfirmButton>
-          <p className="small muted note">Your task list stays.</p>
-        </section>
+      <div className="tabs segments" role="tablist" aria-label="Admin sections">
+        {TABS.map(({ id, name }) => (
+          <button type="button" key={id} role="tab" aria-selected={tab === id} onClick={() => setPicked(id)}>{name}</button>
+        ))}
+      </div>
+      <div className="sheet-body" role="tabpanel">
+        {tab === 'lyra' && (
+          <>
+            <section>
+              <h3 className="section-title">Routines</h3>
+              <RoutineRows routines={routines} />
+            </section>
+            <section>
+              <h3 className="section-title">What Lyra remembers</h3>
+              <Memories memories={memories} />
+            </section>
+            <section>
+              <h3 className="section-title">Calls</h3>
+              <Calls pushKey={pushKey} upcoming={upcomingCalls} />
+              <p className="small muted note">Calls and voice notes use your Mistral key, or OpenRouter without one.</p>
+            </section>
+          </>
+        )}
+        {tab === 'setup' && (
+          <>
+            <section>
+              <h3 className="section-title">API keys</h3>
+              <ul className="panel">
+                {PROVIDERS.map((p) => <KeyRow key={p.route} {...p} saved={keys[p.route]} />)}
+              </ul>
+              <p className="small muted note">Keys are encrypted on your server and are never sent back to a device.</p>
+            </section>
+            <section>
+              <h3 className="section-title">Models</h3>
+              <Models catalog={catalog} reload={reloadCatalog} />
+            </section>
+            <section>
+              <h3 className="section-title">Spending</h3>
+              <Spending spend={spend} />
+              <p className="small muted note">An estimate. Your provider's dashboard has the real bill.</p>
+            </section>
+          </>
+        )}
+        {tab === 'devices' && (
+          <>
+            <section>
+              <h3 className="section-title">Synced devices</h3>
+              <Devices revision={devicesRevision} />
+            </section>
+            <Install />
+            <Backup />
+            <section>
+              <h3 className="section-title">Chat history</h3>
+              <ConfirmButton className="danger" confirm="Tap again to delete every message and photo" onConfirm={clear}>
+                Clear chat
+              </ConfirmButton>
+              <p className="small muted note">Your list and what Lyra remembers stay.</p>
+            </section>
+          </>
+        )}
         <p className="small muted center">Uncooked {VERSION_LABEL}</p>
       </div>
     </Modal>

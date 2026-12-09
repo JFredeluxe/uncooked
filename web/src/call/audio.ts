@@ -144,6 +144,31 @@ export class Mic {
     });
   }
 
+  /** Records everything until the signal aborts, for voice notes. */
+  record(stop: AbortSignal, maxMs = 120_000): Promise<Blob> {
+    const rate = audio().sampleRate;
+    return new Promise((resolve) => {
+      const chunks: Float32Array[] = [];
+      let total = 0;
+      const finish = () => {
+        this.frame = null;
+        this.onLevel(0);
+        stop.removeEventListener('abort', finish);
+        resolve(toWav(chunks, rate));
+      };
+      if (stop.aborted) return finish();
+      stop.addEventListener('abort', finish);
+      this.frame = (samples) => {
+        chunks.push(samples);
+        let energy = 0;
+        for (const s of samples) energy += s * s;
+        this.onLevel(Math.sqrt(energy / samples.length));
+        total += (samples.length / rate) * 1000;
+        if (total >= maxMs) finish();
+      };
+    });
+  }
+
   /** Sends what has been said so far without waiting for silence. */
   sendNow(): void {
     this.force?.();
