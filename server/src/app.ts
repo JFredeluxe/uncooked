@@ -11,6 +11,7 @@ import { CallCenter } from './calls.ts';
 import { ChatEngine } from './chat.ts';
 import { budget, DEFAULT_DAILY_REQUESTS } from './budget.ts';
 import { DEFAULT_ROUTER, MAX_POOL, type RouterSettings } from './router.ts';
+import { DEFAULT_COOKED, type CookedSettings } from './cooked.ts';
 import { MEMORY_KINDS } from './memory.ts';
 import { PlanError, Proposals } from './proposals.ts';
 import { Backup, Cloud } from './cloud.ts';
@@ -82,6 +83,12 @@ const Bodies = {
     dailyRequestLimit: z.number().int().min(20).max(100_000).optional(),
     /** Whether Lyra may save notes about you by herself: on, only after you say yes, or off. */
     autoMemory: z.enum(['on', 'ask', 'off']).optional(),
+  }),
+  cooked: z.object({
+    enabled: z.boolean(),
+    tone: z.enum(['playful', 'plain']),
+    sensitivity: z.enum(['chill', 'normal', 'strict']),
+    lookahead: z.enum(['today', 'tomorrow', 'week']),
   }),
   confirm: z.object({ confirm: z.boolean().default(false) }),
   usageQuery: z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() }),
@@ -383,6 +390,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     proposals: proposals.list(20),
     autoMemory: store.getSetting('autoMemory', 'on'),
     routines: store.routines(),
+    cooked: store.getSetting<CookedSettings>('cooked', DEFAULT_COOKED),
   }));
 
   app.get('/api/ws', { websocket: true }, (socket, request) => {
@@ -546,6 +554,13 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     hub.broadcast({ type: 'routines', routines: store.routines() });
     calls.touch();
     return store.routines();
+  });
+
+  app.put('/api/cooked', async (request) => {
+    const input = body(Bodies.cooked, request);
+    store.setSetting('cooked', input satisfies CookedSettings);
+    hub.broadcast({ type: 'cooked', cooked: input });
+    return input;
   });
 
   // --- what Lyra knows ---

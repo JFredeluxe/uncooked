@@ -77,7 +77,7 @@ Vault and context engine need no new service.
 ### Phase 3: spaces, dashboard, automations
 - [ ] Spaces (create, rename, reorder, archive, delete, templates, instructions, cross-space access)
 - [ ] Automation engine (triggers, conditions, actions, history, quiet hours, time zones, restart safe)
-- [ ] Cooked Meter 2.0 (explained, configurable, can be turned off)
+- [x] Cooked Meter 2.0 (explained, "Uncook Me" plan, tone, sensitivity, look-ahead, can be turned off; server/src/cooked.ts)
 - [ ] Today dashboard upgrade, usage dashboard
 
 ### Phase 4: school and Vault

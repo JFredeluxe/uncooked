@@ -3,6 +3,9 @@ export type {
   Action, Call, Device, GroupName, Memory, Message, Model, ModelGroup, Proposal, Repeat, Route, Routines, Task,
 } from '../../server/src/types.ts';
 import type { Call, Device, Memory, Message, ModelGroup, Proposal, Route, Routines, Task } from '../../server/src/types.ts';
+import type { CookedSettings } from '../../server/src/cooked.ts';
+
+export type { CookedSettings, Meter } from '../../server/src/cooked.ts';
 
 export type Keys = Record<Route, { last4: string } | null>;
 export type Logos = Record<Route, string | null>;
@@ -35,6 +38,8 @@ export interface Snapshot {
   /** Plans Lyra made, newest first: waiting for a yes, running, or finished. */
   proposals: Proposal[];
   routines: Routines;
+  /** How the Cooked Meter is set up. */
+  cooked: CookedSettings;
 }
 
 export interface Catalog {
@@ -60,6 +65,7 @@ export type ServerEvent =
   | { type: 'calls'; upcoming: Call[] }
   | { type: 'memories'; memories: Memory[]; pending?: Memory[] }
   | { type: 'proposal'; proposal: Proposal }
+  | { type: 'cooked'; cooked: CookedSettings }
   | { type: 'routines'; routines: Routines };
 
 export interface Photo {

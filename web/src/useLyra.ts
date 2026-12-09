@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { api, errorText, UNPAIRED_EVENT } from './api.ts';
 import { timeZone, uuid } from './format.ts';
+import { DEFAULT_COOKED } from '../../server/src/cooked.ts';
 import type { Catalog, Device, Message, Pending, Photo, ServerEvent, Snapshot } from './types.ts';
 
 export type Status = 'loading' | 'ready' | 'unpaired' | 'offline';
@@ -16,6 +17,7 @@ const EMPTY: Data = {
   logos: { mistral: null, openrouter: null },
   ringing: null, upcomingCalls: [], pushKey: '', memories: [], pendingMemories: [], autoMemory: 'on', proposals: [],
   routines: { reminders: { on: true, lead: 30 }, dailyCall: { on: false, time: '08:00' } },
+  cooked: DEFAULT_COOKED,
 };
 
 function upsert(list: Message[], message: Message): Message[] {
@@ -44,6 +46,7 @@ function reduce(data: Data, change: Change): Data {
       return { ...data, proposals: [change.proposal, ...others].sort((a, b) => b.createdAt - a.createdAt).slice(0, 50) };
     }
     case 'routines': return { ...data, routines: change.routines };
+    case 'cooked': return { ...data, cooked: change.cooked };
     case 'call': {
       const { call, upcoming } = change;
       const ringing = call.status === 'ringing' ? call : data.ringing?.id === call.id ? null : data.ringing;

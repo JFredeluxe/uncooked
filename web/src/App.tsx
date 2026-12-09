@@ -10,7 +10,8 @@ import { FocusScreen, LockInSheet } from './components/Focus.tsx';
 import { ModelPicker } from './components/ModelPicker.tsx';
 import { Pairing, takeLinkCode } from './components/Pairing.tsx';
 import { LogosContext, LyraMark, Modal, Sky, ToastProvider, useToast } from './components/ui.tsx';
-import { heat, sortTasks } from './format.ts';
+import { cookedMeter } from '../../server/src/cooked.ts';
+import { sortTasks, timeZone } from './format.ts';
 import { startScreen, useMedia, useNow } from './hooks.ts';
 import { Icon } from './icons.tsx';
 import { useLaunch } from './launch.ts';
@@ -85,7 +86,8 @@ function Home({ lyra }: { lyra: Lyra }) {
   const tray = usePhotos();
   const calls = useCalls(lyra, toast);
   useNow(60_000);
-  const cooked = heat(lyra.tasks).level;
+  const meter = cookedMeter(lyra.tasks, { timeZone: timeZone(), settings: lyra.cooked });
+  const cooked = meter.level; // 0 when the meter is off, so the sky stays calm
   const focus = lyra.upcomingCalls.find((c) => c.kind === 'focus');
   const hasKey = Boolean(lyra.keys.mistral || lyra.keys.openrouter);
   const due = sortTasks(lyra.tasks);
@@ -198,11 +200,11 @@ function Home({ lyra }: { lyra: Lyra }) {
         tab={section} onTab={setYouTab} keys={lyra.keys} spend={lyra.spend} catalog={lyra.catalog}
         reloadCatalog={lyra.loadCatalog} devicesRevision={lyra.devicesRevision} pushKey={lyra.pushKey}
         upcomingCalls={lyra.upcomingCalls} memories={lyra.memories} routines={lyra.routines}
-        pendingMemories={lyra.pendingMemories} autoMemory={lyra.autoMemory}
+        pendingMemories={lyra.pendingMemories} autoMemory={lyra.autoMemory} cooked={lyra.cooked}
       />
     ) : (
       <Today
-        tasks={lyra.tasks} messages={lyra.messages} focus={focus} hasKey={hasKey} typing={lyra.busy} asks={asks}
+        tasks={lyra.tasks} meter={meter} messages={lyra.messages} focus={focus} hasKey={hasKey} typing={lyra.busy} asks={asks}
         onLockIn={lockIn} onShowFocus={() => setShowFocus(true)} onCall={callLyra} onChat={openChat}
         onList={() => goTo('list')} onKeys={() => openYou('setup')}
         waiting={lyra.proposals.filter((p) => p.status === 'proposed').length}

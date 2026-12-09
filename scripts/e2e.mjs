@@ -447,6 +447,28 @@ try {
   await tab('List'); // where the next checks expect to start
   step('auto-picks a cheaper model only when switched on');
 
+  // Cooked Meter 2.0: explained, with a plan, and fully switch-offable.
+  await tab('Today');
+  const uncook = p.getByRole('button', { name: /Uncook me/ });
+  await uncook.waitFor();
+  await uncook.click();
+  await p.getByText(/Adds up from:/).waitFor();
+  await p.getByText(/Then you're/).first().waitFor();
+  await shot(p, '26d-uncook-me');
+  await tab('You');
+  await section('Lyra');
+  await p.getByRole('switch', { name: 'Show the Cooked Meter' }).click();
+  await tab('Today');
+  await p.getByRole('heading', { level: 1, name: 'Today.' }).waitFor();
+  await uncook.waitFor({ state: 'detached' });
+  await tab('You');
+  await section('Lyra');
+  await p.getByRole('switch', { name: 'Show the Cooked Meter' }).click();
+  await tab('Today');
+  await uncook.waitFor();
+  await tab('List');
+  step('explains the Cooked Meter, plans an uncook, and can be switched off');
+
   await toChat();
   await p.getByRole('button', { name: 'Record a voice note' }).click();
   await p.getByRole('button', { name: 'Done talking' }).and(p.locator(':enabled')).waitFor();

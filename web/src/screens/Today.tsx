@@ -1,13 +1,14 @@
 // The home screen: how cooked you are, and the quickest ways to deal with it.
 import { Button } from '@onlymoein/liquidglass';
 import { api, errorText } from '../api.ts';
-import { countdown, dueLabel, heat, sortTasks, timeZone, clock } from '../format.ts';
+import { useState } from 'react';
+import { countdown, dayName, dueLabel, sortTasks, timeZone, clock } from '../format.ts';
 import { useNow } from '../hooks.ts';
 import { Icon, type IconName } from '../icons.tsx';
 import { focusLabel, focusProgress } from '../components/Focus.tsx';
 import { LyraMark, Pane, useToast } from '../components/ui.tsx';
 import { splitTexts } from '../texts.ts';
-import type { Call, Message, Task } from '../types.ts';
+import type { Call, Meter, Message, Task } from '../types.ts';
 
 export interface Ask {
   icon: IconName;
@@ -56,8 +57,52 @@ function Due({ task, late }: { task: Task; late: boolean }) {
   );
 }
 
+/** What adds up to the level, and the shortest way to bring it down. Works offline, costs nothing. */
+function Uncook({ meter, onLockIn, hasFocus }: { meter: Meter; onLockIn: () => void; hasFocus: boolean }) {
+  const [open, setOpen] = useState(false);
+  if (meter.level === 0) return null;
+  const first = meter.plan[0];
+  return (
+    <Pane className="uncook">
+      <button
+        type="button" className="row-button" aria-expanded={open} onClick={() => setOpen(!open)}
+      >
+        <Icon name="check" size={22} />
+        <span className="grow">
+          <strong>Uncook me</strong>
+          <span className="small muted">
+            {first ? `${meter.plan.length === 1 ? 'One thing' : `${meter.plan.length} things`} would bring it down` : 'See what adds up'}
+          </span>
+        </span>
+      </button>
+      {open && (
+        <div className="uncook-body">
+          {meter.plan.length > 0 && (
+            <ol className="uncook-steps">
+              {meter.plan.map((step) => (
+                <li key={step.taskId}>
+                  <strong>{step.title}</strong>
+                  <span className="small muted block">{step.why}</span>
+                  <span className="small block">Then you're {step.nameAfter.toLowerCase()}.</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          <p className="small muted">
+            Adds up from: {meter.factors.map((f) => `${f.count} ${f.label}`).join(', ')}.
+          </p>
+          {!hasFocus && first && (
+            <Button variant="filled" onClick={onLockIn}>Lock in on {first.title.length > 28 ? 'the first one' : first.title}</Button>
+          )}
+        </div>
+      )}
+    </Pane>
+  );
+}
+
 interface Props {
   tasks: Task[];
+  meter: Meter;
   messages: Message[];
   focus: Call | undefined;
   hasKey: boolean;
@@ -74,12 +119,19 @@ interface Props {
 }
 
 export function Today({
-  tasks, messages, focus, hasKey, typing, asks, onLockIn, onShowFocus, onCall, onChat, onList, onKeys, waiting = 0,
+  tasks, meter, messages, focus, hasKey, typing, asks, onLockIn, onShowFocus, onCall, onChat, onList, onKeys, waiting = 0,
 }: Props) {
   const now = useNow(60_000); // things become overdue while the app sits open
-  const { level, name, detail } = heat(tasks);
   const groups = sortTasks(tasks);
-  const next = [...groups.overdue, ...groups.today, ...groups.later, ...groups.someday].slice(0, 3);
+  const { level } = meter;
+  // With the meter off the header is plain: today's date and what's due, with no score or colour.
+  const name = meter.enabled ? meter.name : 'Today';
+  const counts = [groups.overdue.length && `${groups.overdue.length} overdue`, groups.today.length && `${groups.today.length} due today`].filter(Boolean).join(', ');
+  const next = meter.next;
+  const detail = meter.enabled
+    ? meter.detail || (next ? `Next: ${next.title}, ${dayName(new Date(next.at))}` : 'Nothing due')
+    : counts || 'Nothing due';
+  const upNext = [...groups.overdue, ...groups.today, ...groups.later, ...groups.someday].slice(0, 3);
   const said = lastText(messages);
 
   return (
@@ -88,10 +140,15 @@ export function Today({
         <p className="muted">{new Date(now).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}</p>
         <h1>{name}.</h1>
         <p className="heat-detail">{detail}</p>
-        <span className="heat-meter" role="img" aria-label={`Heat ${level} out of 4`}>
-          {[1, 2, 3, 4].map((step) => <i key={step} className={step <= level ? 'on' : undefined} />)}
-        </span>
+        {meter.enabled && <p className="heat-quip muted">{meter.quip}</p>}
+        {meter.enabled && (
+          <span className="heat-meter" role="img" aria-label={`Heat ${level} out of 4`}>
+            {[1, 2, 3, 4].map((step) => <i key={step} className={step <= level ? 'on' : undefined} />)}
+          </span>
+        )}
       </header>
+
+      {meter.enabled && <Uncook meter={meter} onLockIn={onLockIn} hasFocus={Boolean(focus)} />}
 
       {focus && <Running call={focus} onOpen={onShowFocus} />}
 
@@ -139,8 +196,8 @@ export function Today({
           <button type="button" className="text-button" onClick={onList}>See all</button>
         </div>
         <Pane>
-          {next.length ? (
-            <ul>{next.map((task) => <Due key={task.id} task={task} late={groups.overdue.includes(task)} />)}</ul>
+          {upNext.length ? (
+            <ul>{upNext.map((task) => <Due key={task.id} task={task} late={groups.overdue.includes(task)} />)}</ul>
           ) : (
             <p className="empty muted">Nothing on your list. Text Lyra a deadline and it lands here.</p>
           )}

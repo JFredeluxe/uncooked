@@ -10,7 +10,7 @@ import { dayName, dueLabel, timeZone, usd } from '../format.ts';
 import { saveStartScreen, startScreen, type StartOn } from '../hooks.ts';
 import { Icon } from '../icons.tsx';
 import { installer, isInstalled } from '../install.ts';
-import type { Call, Catalog, Device, Keys, Memory, Route, Routines, Spend } from '../types.ts';
+import type { Call, Catalog, CookedSettings, Device, Keys, Memory, Route, Routines, Spend } from '../types.ts';
 import { BackupStatus, BudgetNotice, Usage } from './Usage.tsx';
 import { VERSION_LABEL } from '../version.ts';
 
@@ -278,7 +278,7 @@ function Devices({ revision }: { revision: number }) {
   const create = async () => {
     try {
       const next = await api<Omit<Invite, 'qr'>>('POST', '/api/devices/invite');
-      const qr = await QRCode.toDataURL(next.url, { margin: 2, width: 360, color: { dark: '#1c1638', light: '#ffffff' } });
+      const qr = await QRCode.toDataURL(next.url, { margin: 2, width: 360, color: { dark: '#000000', light: '#ffffff' } });
       setInvite({ ...next, qr });
     } catch (error) {
       toast(errorText(error));
@@ -693,6 +693,43 @@ const TABS = [
 ];
 export type YouTab = 'lyra' | 'setup' | 'devices';
 
+const TONES = [{ value: 'playful', label: 'Playful' }, { value: 'plain', label: 'Plain' }];
+const SENSITIVITIES = [{ value: 'chill', label: 'Chill' }, { value: 'normal', label: 'Normal' }, { value: 'strict', label: 'Strict' }];
+const LOOKAHEADS = [{ value: 'today', label: 'Today' }, { value: 'tomorrow', label: 'Tomorrow' }, { value: 'week', label: 'This week' }];
+
+function CookedSettingsRows({ cooked }: { cooked: CookedSettings }) {
+  const toast = useToast();
+  const save = (patch: Partial<CookedSettings>) =>
+    void api('PUT', '/api/cooked', { ...cooked, ...patch }).catch((e) => toast(errorText(e)));
+  return (
+    <Pane><ul>
+      <li className="row">
+        <span className="grow">
+          Show the Cooked Meter
+          <span className="small muted block">A friendly read on how much is due. Off hides it everywhere.</span>
+        </span>
+        <Switch checked={cooked.enabled} aria-label="Show the Cooked Meter" onCheckedChange={(enabled) => save({ enabled })} />
+      </li>
+      {cooked.enabled && (
+        <>
+          <li className="row column">
+            <span className="small muted">Names</span>
+            <SegmentedControl aria-label="Meter names" items={TONES} value={cooked.tone} onValueChange={(tone) => save({ tone: tone as CookedSettings['tone'] })} />
+          </li>
+          <li className="row column">
+            <span className="small muted">How easily it heats up</span>
+            <SegmentedControl aria-label="Meter sensitivity" items={SENSITIVITIES} value={cooked.sensitivity} onValueChange={(sensitivity) => save({ sensitivity: sensitivity as CookedSettings['sensitivity'] })} />
+          </li>
+          <li className="row column">
+            <span className="small muted">Counts things due</span>
+            <SegmentedControl aria-label="How far ahead the meter looks" items={LOOKAHEADS} value={cooked.lookahead} onValueChange={(lookahead) => save({ lookahead: lookahead as CookedSettings['lookahead'] })} />
+          </li>
+        </>
+      )}
+    </ul></Pane>
+  );
+}
+
 function OpensOn() {
   const [value, setValue] = useState<StartOn>(startScreen);
   return (
@@ -724,11 +761,12 @@ interface Props {
   memories: Memory[];
   pendingMemories: Memory[];
   autoMemory: 'on' | 'ask' | 'off';
+  cooked: CookedSettings;
   routines: Routines;
 }
 
 export function You({
-  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, pushKey, upcomingCalls, memories, pendingMemories, autoMemory, routines,
+  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, pushKey, upcomingCalls, memories, pendingMemories, autoMemory, cooked, routines,
 }: Props) {
   const toast = useToast();
   const clear = () =>
@@ -747,6 +785,10 @@ export function You({
             <section>
               <h2>Routines</h2>
               <RoutineRows routines={routines} />
+            </section>
+            <section>
+              <h2>Cooked Meter</h2>
+              <CookedSettingsRows cooked={cooked} />
             </section>
             <section>
               <h2>What Lyra remembers</h2>
