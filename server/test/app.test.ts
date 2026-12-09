@@ -17,13 +17,14 @@ let dataDir: string;
 let built: Awaited<ReturnType<typeof buildApp>>;
 let cookie: string;
 
-const start = async () => {
+const start = async (extra: Partial<ReturnType<typeof loadConfig>> = {}) => {
   built = await buildApp({
     ...loadConfig({}),
     dataDir,
     webDir: path.join(dataDir, 'no-web'),
     mistralBaseUrl: provider.mistralBaseUrl,
     openrouterBaseUrl: provider.openrouterBaseUrl,
+    ...extra,
   });
 };
 
@@ -82,6 +83,38 @@ describe('pairing', () => {
     expect(response.body).not.toContain(response.cookies[0]!.value);
     const again = await built.app.inject({ method: 'POST', url: '/api/pair', payload: { code, name: 'x' } });
     expect(again.statusCode).toBe(403);
+  });
+
+  it('cannot be tricked by a faked address when it sits behind a proxy', async () => {
+    await built.app.close();
+    await start({ trustProxy: true });
+    const statuses: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      // The caller invents the first address; the proxy on this machine appends the real one.
+      const response = await built.app.inject({
+        method: 'POST',
+        url: '/api/pair',
+        payload: { code: 'AAAA-AAAA', name: 'x' },
+        remoteAddress: '127.0.0.1',
+        headers: { 'x-forwarded-for': `198.51.100.${i}, 203.0.113.9`, 'x-forwarded-proto': 'https' },
+      });
+      statuses.push(response.statusCode);
+    }
+    expect(statuses.at(-1)).toBe(429);
+  });
+
+  it('marks the session cookie secure behind an https proxy', async () => {
+    await built.app.close();
+    await start({ trustProxy: true });
+    const { code } = built.store.createPairCode(60_000);
+    const response = await built.app.inject({
+      method: 'POST',
+      url: '/api/pair',
+      payload: { code, name: 'x' },
+      remoteAddress: '127.0.0.1',
+      headers: { 'x-forwarded-proto': 'https' },
+    });
+    expect(response.cookies[0]).toMatchObject({ secure: true });
   });
 
   it('rate limits guessing', async () => {

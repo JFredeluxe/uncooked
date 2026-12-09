@@ -73,20 +73,38 @@ Open <http://localhost:8787>, enter the setup code the terminal prints, then add
 your key under **Admin**. Never put API keys in a file in this folder.
 
 `localhost` only works on that computer. For your phone and other devices, pick
-one of the two options below.
+one of the options below.
 
-## Option A: your own computer + Tailscale (free)
+## Option A: a free public address (easiest)
 
-Your computer has to stay on and awake.
+Uses [Tailscale Funnel](https://tailscale.com/kb/1223/funnel). No card, no
+domain. Your computer has to stay on and awake. Tailscale's free plan is for
+personal, non-commercial use.
 
-1. Install [Tailscale](https://tailscale.com) on the computer and on each device,
-   signed in to the same account.
+1. Install [Tailscale](https://tailscale.com/download) on the computer and sign in.
+   Your phone does not need it.
+2. Close Uncooked if it is running, then double-click `go-online-windows.bat`
+   (elsewhere: `node scripts/go-online.mjs && npm start`).
+3. The first time, Tailscale may print a link. Open it and switch Funnel on.
+4. Type the `https://…ts.net` address it prints into the app.
+
+The sign-in screen is then reachable by anyone who has the address. Getting in
+still takes a pairing code, which works once and expires. To turn the address
+off: `node scripts/go-online.mjs --off`.
+
+To start it with Windows, press Win+R, run `shell:startup`, and put a shortcut to
+`start-windows.bat` in the folder that opens.
+
+## Option B: private to your own devices (also free)
+
+1. Install Tailscale on the computer and on each device, signed in to the same
+   account.
 2. Run `tailscale serve --bg 8787`. It prints an `https://…ts.net` address.
 3. Copy `.env.example` to `.env` and set `TRUST_PROXY=1` and `PUBLIC_URL` to
    that address.
 4. `npm start`, then open the address on your devices.
 
-## Option B: a small cloud server (always on)
+## Option C: a cloud server (always on)
 
 You need a Linux server with Docker, and a domain pointed at it.
 

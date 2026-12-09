@@ -155,7 +155,14 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     calls.replanDaily();
   };
 
-  const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 256 * 1024, forceCloseConnections: true });
+  // Only a proxy on this machine or its private network may say who the caller
+  // is. Trusting every hop would let a stranger fake an address and dodge the
+  // pairing rate limit once the app has a public URL.
+  const app = Fastify({
+    trustProxy: config.trustProxy ? 'loopback, uniquelocal' : false,
+    bodyLimit: 256 * 1024,
+    forceCloseConnections: true,
+  });
 
   await app.register(helmet, {
     contentSecurityPolicy: {
