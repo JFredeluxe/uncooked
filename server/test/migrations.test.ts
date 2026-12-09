@@ -98,9 +98,11 @@ describe('database upgrades', () => {
       migrate(db, { file: path.join(dir, 'lyra.db'), migrations: stepsUpTo(last) });
     }
     db.close();
-    const copies = readdirSync(dir).filter((name) => name.includes('.before-v')).sort();
-    expect(copies).toHaveLength(3);
-    expect(copies.at(-1)).toBe(`lyra.db.before-v${LATEST_VERSION + 5}`);
+    // Numeric order: as text, "v10" would sort before "v9" once versions reach two digits.
+    const copies = readdirSync(dir)
+      .filter((name) => name.includes('.before-v'))
+      .sort((a, b) => Number(a.split('.before-v')[1]) - Number(b.split('.before-v')[1]));
+    expect(copies).toEqual([LATEST_VERSION + 3, LATEST_VERSION + 4, LATEST_VERSION + 5].map((v) => `lyra.db.before-v${v}`));
   });
 
   it('rolls a failing step back completely and says what went wrong', () => {

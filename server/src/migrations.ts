@@ -162,6 +162,13 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 5,
+    name: 'say why the auto router picked a model',
+    up(db) {
+      db.exec('ALTER TABLE messages ADD COLUMN route_note TEXT');
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS.at(-1)!.version;

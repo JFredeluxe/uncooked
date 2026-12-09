@@ -429,6 +429,24 @@ try {
   await p.getByRole('checkbox', { name: 'Take out trash', checked: false }).waitFor();
   step('repeats a task and counts wins');
 
+  // Auto-pick is opt in: turn it on, an easy text goes to the cheapest allowed model, with the reason shown.
+  await tab('You');
+  await section('Setup');
+  await p.getByRole('switch', { name: 'Auto-pick a cheaper model' }).click();
+  await p.getByRole('checkbox', { name: /GLM 5\.3 Flash \$0\.04/ }).waitFor();
+  await shot(p, '26b-auto-pick');
+  await toChat();
+  await say('thanks!');
+  await p.getByText(/Auto: easy one, so I used/).waitFor();
+  await shot(p, '26c-auto-note');
+  await back();
+  await tab('You');
+  await section('Setup');
+  await p.getByRole('switch', { name: 'Auto-pick a cheaper model' }).click();
+  await p.getByRole('checkbox', { name: /GLM 5\.3 Flash \$0\.04/ }).waitFor({ state: 'detached' });
+  await tab('List'); // where the next checks expect to start
+  step('auto-picks a cheaper model only when switched on');
+
   await toChat();
   await p.getByRole('button', { name: 'Record a voice note' }).click();
   await p.getByRole('button', { name: 'Done talking' }).and(p.locator(':enabled')).waitFor();

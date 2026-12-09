@@ -6,7 +6,7 @@ import { android, type RingState } from '../android.ts';
 import { api, errorText } from '../api.ts';
 import { alertsAllowed, alertsSupported, enableAlerts } from '../call/alerts.ts';
 import { ConfirmButton, Pane, RouteBadge, useToast } from '../components/ui.tsx';
-import { dayName, dueLabel, timeZone } from '../format.ts';
+import { dayName, dueLabel, timeZone, usd } from '../format.ts';
 import { saveStartScreen, startScreen, type StartOn } from '../hooks.ts';
 import { Icon } from '../icons.tsx';
 import { installer, isInstalled } from '../install.ts';
@@ -82,6 +82,63 @@ function KeyRow({ route, name, saved }: { route: Route; name: string; saved: { l
   );
 }
 
+/** Opt-in: let Lyra use a cheaper model, from a short list you choose, for easy texts. */
+function AutoPick({ catalog }: { catalog: Catalog }) {
+  const toast = useToast();
+  const router = catalog.router ?? { mode: 'manual' as const, pool: [] };
+  // Only models with a price the provider reported and tool support can be picked.
+  const usable = catalog.groups.flatMap((g) => g.models).filter((m) => !m.custom && m.input !== null && m.output !== null && m.tools);
+  const [saving, setSaving] = useState(false);
+
+  const save = async (mode: 'manual' | 'auto', pool: string[]) => {
+    setSaving(true);
+    try {
+      await api('PUT', '/api/router', { mode, pool });
+    } catch (error) {
+      toast(errorText(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const toggle = (key: string) => {
+    const pool = router.pool.includes(key) ? router.pool.filter((k) => k !== key) : [...router.pool, key];
+    void save(pool.length === 0 ? 'manual' : router.mode, pool);
+  };
+
+  return (
+    <>
+      <li className="row">
+        <span className="grow">
+          Auto-pick a cheaper model
+          <span className="small muted block">
+            {router.mode === 'auto'
+              ? 'Easy texts go to the cheapest model you allow below. Long or tricky ones use your own pick.'
+              : 'Off. Lyra always uses the model you picked.'}
+          </span>
+        </span>
+        <Switch
+          checked={router.mode === 'auto'} aria-label="Auto-pick a cheaper model" disabled={saving || usable.length === 0}
+          onCheckedChange={(on) => {
+            if (!on) return void save('manual', router.pool);
+            // Turning it on with nothing chosen yet starts with the cheapest few.
+            const pool = router.pool.length ? router.pool : [...usable].sort((a, b) => a.input! + a.output! - (b.input! + b.output!)).slice(0, 3).map((m) => m.key);
+            void save('auto', pool);
+          }}
+        />
+      </li>
+      {router.mode === 'auto' && usable.map((m) => (
+        <li className="row" key={m.key}>
+          <RouteBadge route={m.route} />
+          <label className="grow">
+            <input type="checkbox" checked={router.pool.includes(m.key)} disabled={saving} onChange={() => toggle(m.key)} /> {m.name}
+            <span className="small muted block">{usd(m.input!)} / {usd(m.output!)} per 1M{m.vision ? ', sees photos' : ''}</span>
+          </label>
+        </li>
+      ))}
+    </>
+  );
+}
+
 function Models({ catalog, reload }: { catalog: Catalog | null; reload: () => Promise<void> }) {
   const toast = useToast();
   const [route, setRoute] = useState<Route>('mistral');
@@ -124,6 +181,7 @@ function Models({ catalog, reload }: { catalog: Catalog | null; reload: () => Pr
           <Icon name="refresh" size={13} /> {refreshing ? 'Refreshing…' : 'Refresh'}
         </button>
       </li>
+      {catalog && <AutoPick catalog={catalog} />}
       {catalog?.custom.map((model) => (
         <li className="row" key={`${model.route}:${model.id}`}>
           <RouteBadge route={model.route} />

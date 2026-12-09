@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { CallCenter } from './calls.ts';
 import { ChatEngine } from './chat.ts';
 import { budget, DEFAULT_DAILY_REQUESTS } from './budget.ts';
+import { DEFAULT_ROUTER, MAX_POOL, type RouterSettings } from './router.ts';
 import { MEMORY_KINDS } from './memory.ts';
 import { PlanError, Proposals } from './proposals.ts';
 import { Backup, Cloud } from './cloud.ts';
@@ -68,6 +69,11 @@ const Bodies = {
     keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
   }),
   model: z.object({ key: z.string().min(3).max(200) }),
+  router: z.object({
+    mode: z.enum(['manual', 'auto']),
+    /** Models Auto may use. Only these, never anything else. */
+    pool: z.array(z.string().min(3).max(200)).max(MAX_POOL),
+  }),
   customModel: z.object({ route, id: z.string().trim().regex(/^[\w./:~-]{2,120}$/, 'That does not look like a model ID.') }),
   key: z.object({ key: z.string().trim().min(8).max(400).regex(/^\S+$/, 'Keys have no spaces.') }),
   settings: z.object({
@@ -666,7 +672,21 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   app.get<{ Querystring: { refresh?: string } }>('/api/models', async (request) => ({
     ...(await models.catalog(request.query.refresh === '1')),
     custom: models.customList(),
+    router: store.getSetting<RouterSettings>('router', DEFAULT_ROUTER),
   }));
+
+  // Auto picks only among models whose price the provider reported, with tools, never hand-typed ones.
+  app.put('/api/router', async (request) => {
+    const input = body(Bodies.router, request);
+    const usable = new Set((await models.all()).filter((m) => !m.custom && m.input !== null && m.output !== null && m.tools).map((m) => m.key));
+    const pool = [...new Set(input.pool)].filter((key) => usable.has(key));
+    if (input.mode === 'auto' && pool.length === 0) {
+      throw new HttpError(400, 'Pick at least one model for Auto to use. It needs a known price and tool support.');
+    }
+    store.setSetting('router', { mode: input.mode, pool } satisfies RouterSettings);
+    announceModels();
+    return { mode: input.mode, pool };
+  });
 
   app.put('/api/model', async (request) => {
     const { key } = body(Bodies.model, request);

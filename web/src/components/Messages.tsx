@@ -179,7 +179,10 @@ const Reply = memo(function Reply({ message, known, latest, fresh, onRetry }: {
         </div>
       ))}
       {text && status !== 'streaming' && (
-        <span className="meta">{status === 'stopped' ? 'Stopped, ' : ''}{clock(message.createdAt)}</span>
+        <span className="meta">
+          {status === 'stopped' ? 'Stopped, ' : ''}{clock(message.createdAt)}
+          {message.routeNote ? `, ${message.routeNote}` : ''}
+        </span>
       )}
       {status === 'error' && (
         <div className="notice" role="alert">

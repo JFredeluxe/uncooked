@@ -5,6 +5,7 @@ import type { Hub } from './hub.ts';
 import type { Images } from './images.ts';
 import type { Models } from './models.ts';
 import { systemPrompt } from './prompt.ts';
+import { chooseModel, DEFAULT_ROUTER, estimateTokens, FAILURE_LIMIT, FAILURE_WINDOW_MS, looksHard, type Picked, type RouterSettings } from './router.ts';
 import { ProviderError, streamCompletion, type ChatMessage, type ContentPart } from './provider.ts';
 import type { Store } from './store.ts';
 import type { Proposals } from './proposals.ts';
@@ -74,12 +75,40 @@ export class ChatEngine {
     while (this.hasUnanswered()) await this.reply();
   }
 
+  /** The owner's chosen model, or (only if they turned Auto on) a cheaper capable one from their pool. */
+  private async choose(): Promise<Picked | null> {
+    const selected = await this.models.selected();
+    const settings = this.store.getSetting<RouterSettings>('router', DEFAULT_ROUTER);
+    if (settings.mode !== 'auto') return selected ? { model: selected, note: null } : null;
+
+    const answered = this.store.getSetting('answeredSeq', 0);
+    const recent = this.store.recentMessages(HISTORY);
+    const pending = recent.filter((m) => m.role === 'user' && m.seq > answered);
+    const chars = Math.min(DEFAULT_BUDGET.historyChars, recent.reduce((sum, m) => sum + m.text.length, 0));
+    const photos = pending.reduce((sum, m) => sum + m.images.length, 0);
+    const since = Date.now() - FAILURE_WINDOW_MS;
+    return chooseModel({
+      models: await this.models.all(),
+      selected,
+      settings,
+      need: {
+        vision: photos > 0,
+        tools: true,
+        tokens: estimateTokens(chars, photos),
+        hard: photos > 0 || looksHard(pending.map((m) => m.text).join('\n')),
+      },
+      level: budget(this.store).level,
+      failing: (m) => this.store.recentFailures(m.id, since).failures >= FAILURE_LIMIT,
+    });
+  }
+
   private async reply(): Promise<void> {
-    const model = await this.models.selected();
+    const choice = await this.choose();
+    const model = choice?.model ?? null;
     // Read this with no await before the insert below, so a new text can never
     // slip in between "what we're answering" and the reply that answers it.
     const upToSeq = this.store.latestUserSeq();
-    const message = this.store.addMessage({ role: 'assistant', model: model?.name ?? null, status: 'streaming' });
+    const message = this.store.addMessage({ role: 'assistant', model: model?.name ?? null, routeNote: choice?.note ?? null, status: 'streaming' });
     this.hub.broadcast({ type: 'message', message });
 
     const abort = new AbortController();

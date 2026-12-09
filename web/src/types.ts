@@ -42,6 +42,8 @@ export interface Catalog {
   selected: string | null;
   errors: Partial<Record<Route, string>>;
   custom: { route: Route; id: string }[];
+  /** Auto model picking: off unless the owner turned it on. */
+  router?: { mode: 'manual' | 'auto'; pool: string[] };
 }
 
 export type ServerEvent =

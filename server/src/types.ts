@@ -16,6 +16,8 @@ export interface Model {
   output: number | null;
   vision: boolean;
   tools: boolean;
+  /** Context window in tokens, only when the provider reported one. */
+  context?: number | null;
   custom?: boolean;
 }
 
@@ -45,6 +47,8 @@ export interface Message {
   images: string[];
   actions: Action[];
   model: string | null;
+  /** Why the auto router picked this model. null when the user's own choice was used. */
+  routeNote: string | null;
   status: MessageStatus;
   error: string | null;
   clientId: string | null;

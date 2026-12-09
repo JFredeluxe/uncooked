@@ -25,7 +25,7 @@ export interface PushTarget {
 
 interface MessageRow {
   seq: number; id: string; role: 'user' | 'assistant'; text: string; images: string; actions: string;
-  model: string | null; status: MessageStatus; error: string | null; client_id: string | null; created_at: number;
+  model: string | null; route_note: string | null; status: MessageStatus; error: string | null; client_id: string | null; created_at: number;
 }
 interface TaskRow {
   id: string; title: string; note: string; due: string | null; done: number; created_at: number;
@@ -38,7 +38,7 @@ interface CallRow { id: string; kind: CallKind; reason: string; at: number; stat
 const toMessage = (r: MessageRow): Message => ({
   seq: r.seq, id: r.id, role: r.role, text: r.text,
   images: JSON.parse(r.images) as string[], actions: JSON.parse(r.actions) as Action[],
-  model: r.model, status: r.status, error: r.error, clientId: r.client_id, createdAt: r.created_at,
+  model: r.model, routeNote: r.route_note ?? null, status: r.status, error: r.error, clientId: r.client_id, createdAt: r.created_at,
 });
 const toTask = (r: TaskRow): Task => ({
   id: r.id, title: r.title, note: r.note, due: r.due, done: r.done === 1,
@@ -252,16 +252,16 @@ export class Store {
 
   addMessage(input: {
     role: 'user' | 'assistant'; text?: string; images?: string[]; model?: string | null;
-    status?: MessageStatus; clientId?: string | null;
+    routeNote?: string | null; status?: MessageStatus; clientId?: string | null;
   }): Message {
     const id = randomUUID();
     this.db
       .prepare(
-        `INSERT INTO messages (id, role, text, images, model, status, client_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO messages (id, role, text, images, model, route_note, status, client_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(id, input.role, input.text ?? '', JSON.stringify(input.images ?? []), input.model ?? null,
-        input.status ?? 'ok', input.clientId ?? null, Date.now());
+        input.routeNote ?? null, input.status ?? 'ok', input.clientId ?? null, Date.now());
     return this.getMessage(id)!;
   }
 
