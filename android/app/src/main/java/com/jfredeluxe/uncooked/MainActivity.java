@@ -522,6 +522,7 @@ public class MainActivity extends Activity {
         resumed = true;
         onScreen = cover == null;
         if (web != null) web.onResume();
+        CallService.reconsider();
         CallService.poke(this);
         notifyPage();
     }
@@ -533,9 +534,7 @@ public class MainActivity extends Activity {
         onScreen = false;
         CookieManager.getInstance().flush();
         // If a call is still ringing when the app is put away, the phone takes over.
-        root.postDelayed(() -> {
-            if (!onScreen) CallService.poke(getApplicationContext());
-        }, 800);
+        root.postDelayed(CallService::reconsider, 800);
     }
 
     @Override

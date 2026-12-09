@@ -29,6 +29,11 @@ fail() {
   timeout 30 adb logcat -d -t 400 > "$OUT/logcat.txt" || true
   tail -20 "$OUT/emulator.log" 2>/dev/null || true
   tail -20 "$OUT/server.log" 2>/dev/null | grep -vE '[A-Z0-9]{4}-[A-Z0-9]{4}' || true
+  echo "Resumed:"; timeout 20 adb shell dumpsys activity activities | grep ResumedActivity | head -3 || true
+  echo "Power:"; timeout 20 adb shell dumpsys power | grep mWakefulness= || true
+  echo "Notifications:"; timeout 20 adb shell dumpsys notification --noredact | grep -E "NotificationRecord.*$APP" | cut -c1-220 || true
+  echo "Calls:"; api "$SERVER/api/calls" || true; echo
+  echo "App log:"; timeout 30 adb logcat -d | grep -E "Uncooked|AndroidRuntime|ForegroundService" | tail -40 || true
   echo "On screen:"; screen_xml | grep -oE '(text|content-desc)="[^"]+"' | head -30 || true
   grep -E "Uncooked|AndroidRuntime|$APP" "$OUT/logcat.txt" | tail -60 || true
   exit 1
@@ -84,6 +89,8 @@ adb shell appops set $APP USE_FULL_SCREEN_INTENT allow || true
 adb shell dumpsys deviceidle whitelist +$APP >/dev/null || true
 adb logcat -c || true
 
+adb shell settings put system screen_off_timeout 600000
+
 say "Opening it"
 adb shell am start -W -n $APP/.MainActivity --es server http://10.0.2.2:8787 --es token "$TOKEN" --ez ringing true >/dev/null
 sleep 12
@@ -94,11 +101,14 @@ shot 1-app
 service_running() { adb shell dumpsys activity services $APP | grep -q 'CallService'; }
 eventually 20 "the call service is running" service_running
 
+away() { ! adb shell dumpsys activity activities | grep ResumedActivity | grep -q "$APP/.MainActivity"; }
+asleep() { adb shell dumpsys power | grep -qE "mWakefulness=(Asleep|Dozing)"; }
 ring() {
   adb shell input keyevent KEYCODE_HOME
-  sleep 2
+  eventually 30 "the app is in the background" away
   adb shell input keyevent KEYCODE_SLEEP
-  sleep 3
+  eventually 30 "the screen is off" asleep
+  sleep 2
   api -X POST "$SERVER/api/calls" -d "{\"reason\":\"$1\",\"inSeconds\":3}" >/dev/null
 }
 call_screen() { screen_xml | grep -q 'is calling you'; }

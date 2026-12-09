@@ -40,6 +40,9 @@ public class CallService extends Service {
     private volatile HttpURLConnection inFlight;
     private Thread loop;
     private ConnectivityManager.NetworkCallback network;
+    private static volatile CallService instance;
+    /** The server's last word on what is ringing. Main thread only. */
+    private JSONObject latest;
 
     /** The call currently ringing on this phone. Touched on the main thread only. */
     private String rungId;
@@ -59,6 +62,15 @@ public class CallService extends Service {
         start(context, new Intent(context, CallService.class).setAction(POKE));
     }
 
+    /**
+     * The app just came to the front or was put away, so decide again who rings.
+     * Needs no network and no permission to start anything.
+     */
+    static void reconsider() {
+        CallService service = instance;
+        if (service != null) service.main.post(() -> service.apply(service.latest));
+    }
+
     private static void start(Context context, Intent intent) {
         try {
             context.startForegroundService(intent);
@@ -74,6 +86,7 @@ public class CallService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        instance = this;
         Calls.createChannels(this);
         Notification note = listening("Lyra can ring this phone");
         if (Build.VERSION.SDK_INT >= 34) {
@@ -95,6 +108,7 @@ public class CallService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        instance = null;
         if (network != null) getSystemService(ConnectivityManager.class).unregisterNetworkCallback(network);
         wake();
         if (rungId != null) Calls.stopRinging(this);
@@ -195,8 +209,10 @@ public class CallService extends Service {
 
     private void apply(JSONObject call) {
         if (!running) return;
+        latest = call;
         String id = call == null ? null : Calls.cleanId(call.optString("id"));
         if (id != null) {
+            Log.i(TAG, "A call is ringing; app on screen: " + MainActivity.onScreen);
             // The app draws its own call screen while it is open.
             if (MainActivity.onScreen) {
                 if (rungId != null) Calls.stopRinging(this);
