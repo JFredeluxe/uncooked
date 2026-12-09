@@ -4,57 +4,18 @@ import path from 'node:path';
 // SQLite that ships inside Node, so installing never needs a compiler.
 import { DatabaseSync } from 'node:sqlite';
 import { hashToken, newPairCode, newToken, normalizeCode, type Vault } from './crypto.ts';
+import { migrate, type MigrationResult } from './migrations.ts';
 import { deadline, nextDue, wallIn } from './time.ts';
 import {
   DEFAULT_ROUTINES, type Action, type Call, type CallKind, type CallStatus, type Device, type Memory,
-  type Message, type MessageStatus, type Nudge, type Repeat, type Route, type Routines, type Task,
+  type Message, type MessageStatus, type Nudge, type Repeat, type Route, type Routines, type Task, type TaskSource,
+  type UsageInput, type UsageSummary,
 } from './types.ts';
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS devices (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
-  created_at INTEGER NOT NULL, last_seen INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS pair_codes (code_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS api_keys (
-  route TEXT PRIMARY KEY, ciphertext BLOB NOT NULL, iv BLOB NOT NULL, tag BLOB NOT NULL,
-  last4 TEXT NOT NULL, updated_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS messages (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, role TEXT NOT NULL,
-  text TEXT NOT NULL, images TEXT NOT NULL DEFAULT '[]', actions TEXT NOT NULL DEFAULT '[]',
-  model TEXT, status TEXT NOT NULL, error TEXT, client_id TEXT UNIQUE, created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, mime TEXT NOT NULL, created_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS tasks (
-  id TEXT PRIMARY KEY, title TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', due TEXT,
-  done INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS spend (month TEXT PRIMARY KEY, usd REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS calls (
-  id TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS push_targets (
-  device_id TEXT PRIMARY KEY, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS memories (
-  id TEXT PRIMARY KEY, text TEXT NOT NULL, created_at INTEGER NOT NULL, forgotten_at INTEGER
-);
-CREATE TABLE IF NOT EXISTS nudges (id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
-`;
-
-/** Columns added since the alpha, so an existing database upgrades in place. */
-const COLUMNS: [table: string, column: string, definition: string][] = [
-  ['tasks', 'repeat', "TEXT NOT NULL DEFAULT ''"],
-  ['tasks', 'repeat_day', 'INTEGER'],
-  ['tasks', 'spawned_from', 'TEXT'],
-  ['tasks', 'reminded', 'TEXT'],
-  ['tasks', 'done_at', 'INTEGER'],
-  ['calls', 'kind', "TEXT NOT NULL DEFAULT ''"],
-];
-
 export const MAX_MEMORIES = 100;
+const PAIR_FAIL_LIMIT = 20;
+const PAIR_FAIL_WINDOW_MS = 10 * 60 * 1000;
+const PAIR_LOCK_MS = 5 * 60 * 1000;
 
 /** Where to reach a closed app. The same shape browsers hand out. */
 export interface PushTarget {
@@ -69,6 +30,7 @@ interface MessageRow {
 interface TaskRow {
   id: string; title: string; note: string; due: string | null; done: number; created_at: number;
   repeat: Repeat; repeat_day: number | null; spawned_from: string | null; reminded: string | null; done_at: number | null;
+  client_id: string | null; source: TaskSource; source_ref: string | null;
 }
 interface MemoryRow { id: string; text: string; created_at: number }
 interface DeviceRow { id: string; name: string; created_at: number; last_seen: number }
@@ -81,7 +43,7 @@ const toMessage = (r: MessageRow): Message => ({
 });
 const toTask = (r: TaskRow): Task => ({
   id: r.id, title: r.title, note: r.note, due: r.due, done: r.done === 1,
-  repeat: r.repeat, doneAt: r.done_at, createdAt: r.created_at,
+  repeat: r.repeat, doneAt: r.done_at, createdAt: r.created_at, source: r.source, sourceRef: r.source_ref,
 });
 const toMemory = (r: MemoryRow): Memory => ({ id: r.id, text: r.text, createdAt: r.created_at });
 const toDevice = (r: DeviceRow): Device => ({
@@ -94,18 +56,17 @@ const toCall = (r: CallRow): Call => ({
 
 export class Store {
   readonly db: DatabaseSync;
+  /** What the database upgrade did when this server started. */
+  readonly upgrade: MigrationResult;
   private readonly vault: Vault;
 
   constructor(dataDir: string, vault: Vault) {
     mkdirSync(dataDir, { recursive: true });
     this.vault = vault;
-    this.db = new DatabaseSync(path.join(dataDir, 'lyra.db'), { timeout: 5000 });
+    const file = path.join(dataDir, 'lyra.db');
+    this.db = new DatabaseSync(file, { timeout: 5000 });
     this.db.exec('PRAGMA journal_mode = WAL');
-    this.db.exec(SCHEMA);
-    for (const [table, column, definition] of COLUMNS) {
-      const present = this.db.prepare(`SELECT 1 FROM pragma_table_info(?) WHERE name = ?`).get(table, column);
-      if (!present) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-    }
+    this.upgrade = migrate(this.db, { file });
   }
 
   /** Call once when the server starts, never from a second process. */
@@ -164,6 +125,28 @@ export class Store {
     const expiresAt = Date.now() + ttlMs;
     this.db.prepare('INSERT INTO pair_codes (code_hash, expires_at) VALUES (?, ?)').run(hashToken(normalizeCode(code)), expiresAt);
     return { code, expiresAt };
+  }
+
+  /**
+   * Counts a wrong code. Past the limit, pairing pauses for a few minutes for everyone.
+   * Codes are kept, so the owner is only ever delayed, and a stranger's guessing is
+   * held to a few dozen tries an hour against a code of about a trillion.
+   */
+  noteFailedPair(now = Date.now()): void {
+    const window = this.getSetting<{ since: number; count: number }>('pairFails', { since: now, count: 0 });
+    const fresh = now - window.since > PAIR_FAIL_WINDOW_MS;
+    const count = (fresh ? 0 : window.count) + 1;
+    if (count >= PAIR_FAIL_LIMIT) {
+      this.setSetting('pairLockedUntil', now + PAIR_LOCK_MS);
+      this.setSetting('pairFails', { since: now, count: 0 });
+      return;
+    }
+    this.setSetting('pairFails', { since: fresh ? now : window.since, count });
+  }
+
+  /** Milliseconds left on a pairing pause, or 0. */
+  pairLockedFor(now = Date.now()): number {
+    return Math.max(0, this.getSetting<number>('pairLockedUntil', 0) - now);
   }
 
   /** Uses up a code. Returns null if the code is wrong or expired. */
@@ -242,7 +225,10 @@ export class Store {
       | undefined;
     if (!row) return null;
     try {
-      return this.vault.open(row);
+      const { plain, rotate } = this.vault.reopen(row);
+      // Opened with the old SECRET_KEY: lock it again with the current one.
+      if (rotate) this.setKey(route, plain);
+      return plain;
     } catch {
       return null; // locked with a different SECRET_KEY: ask for it again
     }
@@ -356,15 +342,49 @@ export class Store {
     return wallIn(deadline(due, this.timeZone()), this.timeZone()).day;
   }
 
-  addTask(input: { title: string; note?: string; due?: string | null; repeat?: Repeat }): Task {
+  addTask(input: {
+    title: string; note?: string; due?: string | null; repeat?: Repeat;
+    clientId?: string; source?: TaskSource; sourceRef?: string | null;
+  }): Task {
     const id = randomUUID();
     const due = input.due ?? null;
     // Nothing can repeat without a date to repeat from.
     const repeat = due ? (input.repeat ?? '') : '';
     this.db
-      .prepare('INSERT INTO tasks (id, title, note, due, repeat, repeat_day, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(id, input.title, input.note ?? '', due, repeat, due ? this.anchorDay(due) : null, Date.now());
+      .prepare(
+        `INSERT INTO tasks (id, title, note, due, repeat, repeat_day, created_at, client_id, source, source_ref)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, input.title, input.note ?? '', due, repeat, due ? this.anchorDay(due) : null, Date.now(),
+        input.clientId ?? null, input.source ?? 'user', input.sourceRef ?? null);
     return this.getTask(id)!;
+  }
+
+  /** An open task with the same title and date. Lyra, automations and imports use this to avoid doubles. */
+  openTwin(title: string, due: string | null): Task | null {
+    const wanted = title.trim().toLowerCase();
+    return this.listTasks().find((t) => !t.done && t.title.trim().toLowerCase() === wanted && t.due === due) ?? null;
+  }
+
+  /**
+   * Adds a task unless the same request was already handled (same clientId) or,
+   * when asked, an identical open task is already there.
+   */
+  addTaskOnce(
+    input: Parameters<Store['addTask']>[0],
+    options: { avoidTwin?: boolean } = {},
+  ): { task: Task; fresh: boolean } {
+    return this.transaction(() => {
+      if (input.clientId) {
+        const row = this.db.prepare('SELECT * FROM tasks WHERE client_id = ?').get(input.clientId) as TaskRow | undefined;
+        if (row) return { task: toTask(row), fresh: false };
+      }
+      if (options.avoidTwin) {
+        const twin = this.openTwin(input.title, input.due ?? null);
+        if (twin) return { task: twin, fresh: false };
+      }
+      return { task: this.addTask(input), fresh: true };
+    });
   }
 
   updateTask(id: string, patch: Partial<Pick<Task, 'title' | 'note' | 'due' | 'done' | 'repeat'>>): Task | null {
@@ -497,7 +517,73 @@ export class Store {
     return changed ? this.getCall(id) : null;
   }
 
-  // --- spend ---
+  // --- spend and usage ---
+
+  /** Notes one request and adds its cost to the month. Free requests are kept too, for the counts. */
+  recordUsage(u: UsageInput): void {
+    const at = u.at ?? Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO usage (at, kind, route, model, input_tokens, output_tokens, usd, ms, ok, estimated, source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(at, u.kind, u.route ?? '', u.model ?? '', u.inputTokens ?? 0, u.outputTokens ?? 0, u.usd ?? 0,
+        u.ms ?? 0, u.ok === false ? 0 : 1, u.estimated ? 1 : 0, u.source ?? '');
+    if (u.usd) this.addSpend(u.usd, new Date(at).toISOString().slice(0, 7));
+  }
+
+  /** How many requests were made since a moment, failed ones included. */
+  requestsSince(since: number, kind?: string): number {
+    const row = (kind
+      ? this.db.prepare('SELECT COUNT(*) AS n FROM usage WHERE at >= ? AND kind = ?').get(since, kind)
+      : this.db.prepare('SELECT COUNT(*) AS n FROM usage WHERE at >= ?').get(since)) as { n: number };
+    return row.n;
+  }
+
+  /** Models that failed this many times in a row, most recent first. Used to route around outages. */
+  recentFailures(model: string, since: number): { failures: number; lastOk: number | null } {
+    const rows = this.db
+      .prepare(`SELECT ok, at FROM usage WHERE model = ? AND kind = 'chat' AND at >= ? ORDER BY id DESC LIMIT 20`)
+      .all(model, since) as { ok: number; at: number }[];
+    let failures = 0;
+    for (const row of rows) {
+      if (row.ok) break;
+      failures++;
+    }
+    return { failures, lastOk: rows.find((r) => r.ok)?.at ?? null };
+  }
+
+  usageSummary(month = currentMonth()): UsageSummary {
+    const [year = 1970, mon = 1] = month.split('-').map(Number);
+    const start = Date.UTC(year, mon - 1, 1);
+    const end = Date.UTC(year, mon, 1);
+    const totals = this.db
+      .prepare(
+        `SELECT COUNT(*) AS requests, COALESCE(SUM(1 - ok), 0) AS failures, COALESCE(SUM(estimated), 0) AS estimated
+         FROM usage WHERE at >= ? AND at < ?`,
+      )
+      .get(start, end) as { requests: number; failures: number; estimated: number };
+    const byModel = this.db
+      .prepare(
+        `SELECT model, route, COUNT(*) AS requests, SUM(input_tokens) AS inputTokens, SUM(output_tokens) AS outputTokens, SUM(usd) AS usd
+         FROM usage WHERE at >= ? AND at < ? AND model != '' GROUP BY model, route ORDER BY usd DESC, requests DESC`,
+      )
+      .all(start, end) as unknown as UsageSummary['byModel'];
+    const byKind = this.db
+      .prepare('SELECT kind, COUNT(*) AS requests, SUM(usd) AS usd FROM usage WHERE at >= ? AND at < ? GROUP BY kind ORDER BY usd DESC')
+      .all(start, end) as unknown as UsageSummary['byKind'];
+    const byDay = this.db
+      .prepare(
+        `SELECT strftime('%Y-%m-%d', at / 1000, 'unixepoch') AS day, COUNT(*) AS requests, SUM(usd) AS usd
+         FROM usage WHERE at >= ? AND at < ? GROUP BY day ORDER BY day`,
+      )
+      .all(start, end) as unknown as UsageSummary['byDay'];
+    const plain = <T extends object>(rows: T[]) => rows.map((r) => ({ ...r }));
+    return {
+      month, spent: this.spent(month), requests: totals.requests, failures: totals.failures,
+      estimatedRequests: totals.estimated, byModel: plain(byModel), byKind: plain(byKind), byDay: plain(byDay),
+    };
+  }
 
   addSpend(usd: number, month = currentMonth()): void {
     this.db

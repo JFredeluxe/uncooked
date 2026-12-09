@@ -117,9 +117,9 @@ export function runTool(store: Store, name: string, rawArgs: string): { result: 
     case 'add_task': {
       const args = parsed.data as z.infer<typeof SCHEMAS.add_task.params>;
       if (args.repeat && !args.due) return { result: { error: 'A repeating task needs a due date to start from.' } };
-      const twin = store.listTasks().find((t) => !t.done && t.title.toLowerCase() === args.title.toLowerCase() && t.due === (args.due ?? null));
-      if (twin) return { result: { ok: true, note: 'That task is already on the list.', task: brief(twin) } };
-      return done('task_added', store.addTask(args));
+      const { task, fresh } = store.addTaskOnce({ ...args, source: 'lyra' }, { avoidTwin: true });
+      if (!fresh) return { result: { ok: true, note: 'That task is already on the list.', task: brief(task) } };
+      return done('task_added', task);
     }
     case 'update_task': {
       const { id, repeat: every, ...patch } = parsed.data as z.infer<typeof SCHEMAS.update_task.params>;

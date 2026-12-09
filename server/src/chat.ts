@@ -1,3 +1,4 @@
+import { budget, guardSpend } from './budget.ts';
 import type { Config } from './config.ts';
 import type { Hub } from './hub.ts';
 import type { Images } from './images.ts';
@@ -95,10 +96,7 @@ export class ChatEngine {
 
     try {
       if (!model) throw new ProviderError('Add your Mistral or OpenRouter key under You, then Setup, to wake me up.');
-      const cap = this.store.getSetting<number | null>('spendCap', null);
-      if (cap !== null && this.store.spent() >= cap) {
-        throw new ProviderError(`You hit your $${cap.toFixed(2)} monthly cap. Raise it under You, then Setup, to keep chatting.`);
-      }
+      guardSpend(this.store, 'chatting');
       const apiKey = this.store.getKey(model.route);
       if (!apiKey) throw new ProviderError('That model\'s API key is missing. Check You, then Setup.');
 
@@ -107,18 +105,28 @@ export class ChatEngine {
 
       for (let round = 0; ; round++) {
         let needsBreak = text.length > 0;
-        const completion = await streamCompletion({
-          route: model.route, baseUrl, apiKey, model: model.id, messages,
-          tools: model.tools && round < MAX_TOOL_ROUNDS ? TOOL_DEFINITIONS : undefined,
-          signal: abort.signal,
-          onText: (delta) => {
-            if (needsBreak) text += '\n\n';
-            needsBreak = false;
-            text += delta;
-            push();
-          },
-        });
-        this.record(model, completion.usage);
+        const started = Date.now();
+        let completion: Awaited<ReturnType<typeof streamCompletion>>;
+        try {
+          completion = await streamCompletion({
+            route: model.route, baseUrl, apiKey, model: model.id, messages,
+            tools: model.tools && round < MAX_TOOL_ROUNDS ? TOOL_DEFINITIONS : undefined,
+            signal: abort.signal,
+            onText: (delta) => {
+              if (needsBreak) text += '\n\n';
+              needsBreak = false;
+              text += delta;
+              push();
+            },
+          });
+        } catch (error) {
+          // A request the user stopped is not a failure of the model.
+          if (!abort.signal.aborted) {
+            this.store.recordUsage({ kind: 'chat', route: model.route, model: model.id, ok: false, ms: Date.now() - started, source: 'chat' });
+          }
+          throw error;
+        }
+        this.record(model, completion.usage, Date.now() - started);
         if (completion.toolCalls.length === 0 || round >= MAX_TOOL_ROUNDS) break;
 
         messages.push({
@@ -164,15 +172,23 @@ export class ChatEngine {
     } finally {
       this.abort = null;
       this.store.setSetting('answeredSeq', upToSeq);
-      this.hub.broadcast({ type: 'spend', spent: this.store.spent() });
+      this.hub.broadcast({ type: 'spend', ...budget(this.store) });
     }
   }
 
-  private record(model: Model, usage: { input: number; output: number; cost: number | null } | null): void {
-    if (!usage) return;
-    const estimate =
-      model.input === null || model.output === null ? 0 : (usage.input * model.input + usage.output * model.output) / 1_000_000;
-    this.store.addSpend(usage.cost ?? estimate);
+  private record(model: Model, usage: { input: number; output: number; cost: number | null } | null, ms: number): void {
+    // The provider's own figure when it gives one. Otherwise the catalog price, and
+    // nothing at all (never a guess) when the catalog has no price for this model.
+    const guess =
+      !usage || model.input === null || model.output === null
+        ? 0
+        : (usage.input * model.input + usage.output * model.output) / 1_000_000;
+    this.store.recordUsage({
+      kind: 'chat', route: model.route, model: model.id, ms, source: 'chat',
+      inputTokens: usage?.input ?? 0, outputTokens: usage?.output ?? 0,
+      usd: usage ? (usage.cost ?? guess) : 0,
+      estimated: !usage || usage.cost === null,
+    });
   }
 
   private async context(model: Model, upToSeq: number): Promise<ChatMessage[]> {

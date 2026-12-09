@@ -1,5 +1,6 @@
 // Lyra's ears and mouth for calls. Mistral's Voxtral when there is a Mistral
 // key, otherwise the matching OpenRouter audio endpoints.
+import { guardSpend } from './budget.ts';
 import type { Config } from './config.ts';
 import { explain, ProviderError } from './provider.ts';
 import type { Store } from './store.ts';
@@ -58,10 +59,7 @@ export class Voice {
   private ready(): Route {
     const route = this.route();
     if (!route) throw new ProviderError('Add your Mistral or OpenRouter key under You, then Setup, before calling.');
-    const cap = this.store.getSetting<number | null>('spendCap', null);
-    if (cap !== null && this.store.spent() >= cap) {
-      throw new ProviderError(`You hit your $${cap.toFixed(2)} monthly cap. Raise it under You, then Setup, to keep calling.`);
-    }
+    guardSpend(this.store, 'calling');
     return route;
   }
 
@@ -80,7 +78,7 @@ export class Voice {
         body: JSON.stringify({ model: HEAR.openrouter, input_audio: { data: wav.toString('base64'), format: 'wav' } }),
       });
     }
-    this.store.addSpend((seconds / 60) * USD_PER_MINUTE_HEARD);
+    this.store.recordUsage({ kind: 'hear', route, model: HEAR[route], usd: (seconds / 60) * USD_PER_MINUTE_HEARD, estimated: true, source: 'call' });
     const result = (await response.json().catch(() => null)) as { text?: unknown } | null;
     if (typeof result?.text !== 'string') throw new ProviderError('The transcription came back empty. Try again.');
     return result.text.trim();
@@ -98,7 +96,7 @@ export class Voice {
         ...(route === 'mistral' ? { voice_id: VOICE } : { voice: VOICE }),
       }),
     });
-    this.store.addSpend(text.length * USD_PER_CHARACTER_SPOKEN);
+    this.store.recordUsage({ kind: 'say', route, model: SPEAK[route], usd: text.length * USD_PER_CHARACTER_SPOKEN, estimated: true, source: 'call' });
     // Mistral wraps the audio in JSON, OpenRouter sends the bytes.
     if (route === 'openrouter') return Buffer.from(await response.arrayBuffer());
     const result = (await response.json().catch(() => null)) as { audio_data?: unknown } | null;

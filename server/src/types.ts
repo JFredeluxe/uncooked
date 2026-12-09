@@ -51,6 +51,8 @@ export interface Message {
   createdAt: number;
 }
 
+export type TaskSource = 'user' | 'lyra' | 'automation' | 'syllabus' | 'import';
+
 export interface Task {
   id: string;
   title: string;
@@ -62,6 +64,9 @@ export interface Task {
   repeat: Repeat;
   doneAt: number | null;
   createdAt: number;
+  /** Who made it, and where in a document it was read from, when that applies. */
+  source: TaskSource;
+  sourceRef: string | null;
 }
 
 export type Repeat = '' | 'daily' | 'weekdays' | 'weekly' | 'monthly';
@@ -115,4 +120,33 @@ export interface Call {
   at: number;
   status: CallStatus;
   createdAt: number;
+}
+
+/** One request to a model or a voice service, kept so spending can be explained. */
+export interface UsageInput {
+  kind: string;
+  route?: Route | '';
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  usd?: number;
+  ms?: number;
+  ok?: boolean;
+  /** True when the price is our estimate and not what the provider reported. */
+  estimated?: boolean;
+  /** Who asked: "chat", "call", "automation:<id>". */
+  source?: string;
+  at?: number;
+}
+
+export interface UsageSummary {
+  month: string;
+  spent: number;
+  requests: number;
+  failures: number;
+  /** Requests whose price is an estimate, because the provider reported none. */
+  estimatedRequests: number;
+  byModel: { model: string; route: string; requests: number; inputTokens: number; outputTokens: number; usd: number }[];
+  byKind: { kind: string; requests: number; usd: number }[];
+  byDay: { day: string; requests: number; usd: number }[];
 }
