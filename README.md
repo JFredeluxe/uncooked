@@ -86,7 +86,24 @@ your key under **Admin**. Never put API keys in a file in this folder.
 `localhost` only works on that computer. For your phone and other devices, pick
 one of the options below.
 
-## Option A: a free public address (easiest)
+## Try it in the cloud (no computer of yours)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/JFredeluxe/uncooked)
+
+**Read this first.** Render's free tier does not keep files. Whenever the service
+restarts, redeploys or goes to sleep, **everything is wiped**: chats, tasks,
+memory, API keys and paired devices. Use it to try Uncooked, not to store
+anything you need.
+
+1. Press the button, sign in to Render with GitHub, and confirm. No card needed.
+2. When the deploy finishes, open the service's **Logs** and find the setup code.
+3. Open the `https://….onrender.com` address (or type it into the Android app),
+   enter the code, then add your key under **Admin**.
+
+It sleeps after 15 minutes without visitors and takes about a minute to wake.
+The Android app with calls turned on checks in often enough to keep it awake.
+
+## Option A: a free public address from your computer
 
 Uses [Tailscale Funnel](https://tailscale.com/kb/1223/funnel). No card, no
 domain. Your computer has to stay on and awake. Tailscale's free plan is for

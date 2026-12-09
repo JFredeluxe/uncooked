@@ -31,7 +31,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webDir: path.resolve(env.WEB_DIR ?? path.join(here, '../../web/dist')),
     secretKey: env.SECRET_KEY || undefined,
     trustProxy: env.TRUST_PROXY === '1',
-    publicUrl: env.PUBLIC_URL?.replace(/\/$/, '') || undefined,
+    // Render tells a service its own address.
+    publicUrl: (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL)?.replace(/\/$/, '') || undefined,
     mistralBaseUrl: env.MISTRAL_BASE_URL ?? 'https://api.mistral.ai/v1',
     openrouterBaseUrl: env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1',
   };

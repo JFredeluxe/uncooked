@@ -1,0 +1,25 @@
+# One-click cloud setup, free, no card:
+# https://render.com/deploy?repo=https://github.com/JFredeluxe/uncooked
+#
+# Read the warning in the README first: Render's free tier does not keep files,
+# so everything is wiped whenever the service restarts.
+services:
+  - type: web
+    name: uncooked
+    runtime: node
+    plan: free
+    region: virginia
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    # A redeploy wipes the data, so pushing to GitHub must not cause one.
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY
+        value: "1"
+      - key: SECRET_KEY
+        generateValue: true

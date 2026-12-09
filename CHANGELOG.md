@@ -16,6 +16,7 @@ New
   for Call, Lock in and Your list, and reminder notifications
 - **Backup:** download your data from Admin
 - A free public address in one double-click (`go-online-windows.bat`)
+- A one-click cloud trial on Render (free tier; it does not keep data)
 
 Changed
 
