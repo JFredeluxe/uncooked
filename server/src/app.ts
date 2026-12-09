@@ -123,6 +123,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   push.follow(calls);
   engine.onCallsChanged = () => {
     hub.broadcast({ type: 'calls', upcoming: calls.upcoming() });
+    calls.touch();
     calls.tick();
   };
 
@@ -333,6 +334,31 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     const audio = await voice.say(body(Bodies.speak, request).text);
     hub.broadcast({ type: 'spend', ...spend() });
     return reply.type('audio/mpeg').send(audio);
+  });
+
+  // The Android app holds this request open, so it hears about a call the moment it starts.
+  app.get<{ Querystring: { wait?: string; seen?: string } }>('/api/calls', async (request, reply) => {
+    const current = () => {
+      const ringing = calls.ringing();
+      const upcoming = calls.upcoming().slice(0, 20);
+      const sig = [ringing?.id ?? '-', ...upcoming.map((c) => `${c.id}@${c.at}`)].join(',');
+      return { sig, ringing, upcoming };
+    };
+    const seconds = Math.min(Math.max(Number(request.query.wait) || 0, 0), 55);
+    if (seconds > 0 && request.query.seen === current().sig) {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          unwatch();
+          reply.raw.off('close', done);
+          resolve();
+        };
+        const unwatch = calls.watch(done);
+        const timer = setTimeout(done, seconds * 1000);
+        reply.raw.once('close', done);
+      });
+    }
+    return current();
   });
 
   app.post('/api/calls', async (request, reply) => {

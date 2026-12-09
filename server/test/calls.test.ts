@@ -202,3 +202,41 @@ describe('calls from Lyra', () => {
     expect(roles.some((role: string, i: number) => role === 'assistant' && roles[i + 1] === 'assistant')).toBe(false);
   });
 });
+
+describe('the phone app listening for calls', () => {
+  const listen = (seen = '', wait = 0) => call('GET', `/api/calls?wait=${wait}&seen=${encodeURIComponent(seen)}`);
+
+  it('needs a paired device', async () => {
+    expect((await built.app.inject({ method: 'GET', url: '/api/calls' })).statusCode).toBe(401);
+  });
+
+  it('answers at once when something is new, and otherwise waits for it', async () => {
+    const first = (await listen()).json();
+    expect(first).toMatchObject({ ringing: null, upcoming: [] });
+
+    const waiting = listen(first.sig, 5);
+    await wait(30);
+    await call('POST', '/api/calls', { reason: 'rent', inSeconds: 0 });
+    const next = (await waiting).json();
+    expect(next.sig).not.toBe(first.sig);
+    expect(next.ringing).toMatchObject({ reason: 'rent' });
+  });
+
+  it('wakes up for a call Lyra plans herself', async () => {
+    await addKey('mistral');
+    const first = (await listen()).json();
+    const started = Date.now();
+    const waiting = listen(first.sig, 10);
+    await wait(30);
+    await send('call me');
+    expect((await waiting).json().sig).not.toBe(first.sig);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it('gives up after the wait when nothing happens', async () => {
+    const first = (await listen()).json();
+    const started = Date.now();
+    expect((await listen(first.sig, 1)).json().sig).toBe(first.sig);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+  });
+});

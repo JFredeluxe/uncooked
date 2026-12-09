@@ -14,6 +14,14 @@ android {
         versionName = '0.1.0-alpha'
     }
 
+    buildTypes {
+        release {
+            // Signed with the build machine's own debug key so it installs. That key is
+            // new on every build: remove the old app before installing a newer one.
+            signingConfig = signingConfigs.debug
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

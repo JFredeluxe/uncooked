@@ -16,6 +16,7 @@ export class CallCenter {
   private timer: NodeJS.Timeout | null = null;
   private ringTimer: NodeJS.Timeout | null = null;
   private listeners = new Set<(call: Call) => void>();
+  private watchers = new Set<() => void>();
   private readonly store: Store;
   private readonly hub: Hub;
   private readonly ringMs: number;
@@ -38,12 +39,25 @@ export class CallCenter {
     if (this.timer) clearInterval(this.timer);
     if (this.ringTimer) clearTimeout(this.ringTimer);
     this.listeners.clear();
+    this.touch();
+    this.watchers.clear();
   }
 
   /** Called every time a call starts or stops ringing. */
   onChange(listener: (call: Call) => void): () => void {
     this.listeners.add(listener);
     return () => void this.listeners.delete(listener);
+  }
+
+  /** Called after anything about the list of calls changes. */
+  watch(watcher: () => void): () => void {
+    this.watchers.add(watcher);
+    return () => void this.watchers.delete(watcher);
+  }
+
+  /** For changes made straight to the store, such as by Lyra's tools. */
+  touch(): void {
+    this.watchers.forEach((watcher) => watcher());
   }
 
   ringing(): Call | null {
@@ -118,5 +132,6 @@ export class CallCenter {
   private announce(call: Call): void {
     this.hub.broadcast({ type: 'call', call, upcoming: this.upcoming() });
     this.listeners.forEach((listener) => listener(call));
+    this.touch();
   }
 }

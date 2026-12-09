@@ -54,8 +54,14 @@ export function useCalls(lyra: Lyra, toast: (message: string) => void) {
     const listen = (event: MessageEvent<{ type?: string; id?: string }>) => {
       if (event.data?.type === 'answer' && event.data.id) setAnswerId(event.data.id);
     };
+    // The Android app sends this when Answer is tapped on its own call screen.
+    const native = (event: Event) => setAnswerId(String((event as CustomEvent).detail));
     navigator.serviceWorker?.addEventListener('message', listen);
-    return () => navigator.serviceWorker?.removeEventListener('message', listen);
+    window.addEventListener('uncooked:answer', native);
+    return () => {
+      navigator.serviceWorker?.removeEventListener('message', listen);
+      window.removeEventListener('uncooked:answer', native);
+    };
   }, []);
 
   // They already tapped Answer on the notification, so pick up if sound is allowed.

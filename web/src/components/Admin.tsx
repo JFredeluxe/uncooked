@@ -1,5 +1,6 @@
 import QRCode from 'qrcode';
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
+import { android, type RingState } from '../android.ts';
 import { api, errorText } from '../api.ts';
 import { alertsAllowed, alertsSupported, enableAlerts } from '../call/alerts.ts';
 import { dayName, dueLabel } from '../format.ts';
@@ -273,6 +274,39 @@ function Devices({ revision }: { revision: number }) {
   );
 }
 
+const RING_HELP: Record<RingState, string> = {
+  off: 'Off. She only rings while the app is open.',
+  on: 'On. Rings like a real call, even when the app is closed.',
+  notifications: 'Almost there: allow notifications.',
+  fullscreen: 'Almost there: allow full-screen alerts.',
+  battery: 'On, but Android may delay calls until you allow background use.',
+};
+
+/** Inside the Android app the phone itself does the ringing. */
+function PhoneRing() {
+  const [state, setState] = useState<RingState>(() => android!.ringState());
+  useEffect(() => {
+    const refresh = () => setState(android!.ringState());
+    window.addEventListener('uncooked:ringing', refresh);
+    return () => window.removeEventListener('uncooked:ringing', refresh);
+  }, []);
+  return (
+    <li className="row">
+      <span className="grow">
+        Ring this phone
+        <span className="small muted block">{RING_HELP[state]}</span>
+      </span>
+      {state === 'on' ? (
+        <button type="button" className="pill" onClick={() => android!.disableRinging()}>Turn off</button>
+      ) : (
+        <button type="button" className="pill" onClick={() => android!.enableRinging()}>
+          {state === 'off' ? 'Turn on' : 'Fix'}
+        </button>
+      )}
+    </li>
+  );
+}
+
 function Calls({ pushKey, upcoming }: { pushKey: string; upcoming: Call[] }) {
   const toast = useToast();
   const [on, setOn] = useState(alertsAllowed);
@@ -299,7 +333,7 @@ function Calls({ pushKey, upcoming }: { pushKey: string; upcoming: Call[] }) {
 
   return (
     <ul className="panel">
-      <li className="row">
+      {android ? <PhoneRing /> : <li className="row">
         <span className="grow">
           Call alerts on this device
           <span className="small muted block">
@@ -311,7 +345,7 @@ function Calls({ pushKey, upcoming }: { pushKey: string; upcoming: Call[] }) {
         {alertsSupported() && !on && (
           <button type="button" className="pill" onClick={enable} disabled={busy || !pushKey}>Turn on</button>
         )}
-      </li>
+      </li>}
       <li className="row">
         <span className="grow">
           Test ring
@@ -339,6 +373,19 @@ function Calls({ pushKey, upcoming }: { pushKey: string; upcoming: Call[] }) {
 
 function Install() {
   const available = useSyncExternalStore(installer.subscribe, installer.available);
+  if (android) {
+    return (
+      <section>
+        <h3 className="section-title">This phone</h3>
+        <ul className="panel">
+          <li className="row">
+            <span className="grow">Server<span className="small muted block">{location.host}</span></span>
+            <button type="button" className="pill" onClick={() => android!.changeServer()}>Change</button>
+          </li>
+        </ul>
+      </section>
+    );
+  }
   if (isInstalled()) return null;
   return (
     <section>

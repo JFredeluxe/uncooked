@@ -17,9 +17,47 @@ jobs:
       - name: Build the APK
         working-directory: android
         run: ./gradlew --no-daemon assembleRelease assembleDebug
+      - run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/release/app-release.apk dist/Uncooked-0.1.0-alpha.apk
+          "$ANDROID_HOME"/build-tools/36.0.0/apksigner verify --verbose dist/Uncooked-0.1.0-alpha.apk
+      # The one to download and put on a phone.
       - uses: actions/upload-artifact@v4
         with:
-          name: apk
-          path: |
-            android/app/build/outputs/apk/release/*.apk
-            android/app/build/outputs/apk/debug/*.apk
+          name: Uncooked-0.1.0-alpha-apk
+          path: dist/Uncooked-0.1.0-alpha.apk
+          if-no-files-found: error
+      # Same app with test hooks, only for the emulator job below.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 1
+
+  smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/download-artifact@v4
+        with:
+          path: apk
+      - run: npm ci
+      - run: npm run build
+      - name: Allow the emulator to use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Ring the app on an emulator
+        run: bash scripts/android-smoke.sh apk/test-apk/app-debug.apk apk/Uncooked-0.1.0-alpha-apk/Uncooked-0.1.0-alpha.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke
+          path: smoke/

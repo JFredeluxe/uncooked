@@ -1,4 +1,5 @@
-import { useCallback, useState, type DragEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type DragEvent, type ReactNode } from 'react';
+import { android } from './android.ts';
 import { CallScreen } from './call/CallScreen.tsx';
 import { IncomingCall } from './call/IncomingCall.tsx';
 import { useCalls } from './call/useCalls.ts';
@@ -203,6 +204,11 @@ function Chat({ lyra }: { lyra: Lyra }) {
 
 export function App() {
   const lyra = useLyra();
+  const ready = lyra.status === 'ready';
+  // Paired and loaded, so the phone app can start waiting for calls.
+  useEffect(() => {
+    if (ready) android?.ready();
+  }, [ready]);
   let screen;
   const paired = () => {
     linkCode = ''; // used up
