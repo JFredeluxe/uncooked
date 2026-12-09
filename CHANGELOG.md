@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.2
+
+**Google Calendar, for real**
+
+- Sign in with Google once (**You → Lyra → Connections → Connect**) and your
+  calendar shows on Today. Lyra knows what is on, title, time and place only
+- Read only: Uncooked asks Google for `calendar.readonly` and nothing else.
+  Gmail and Drive are not touched
+- Your own Google credentials, set as `GOOGLE_CLIENT_ID` and
+  `GOOGLE_CLIENT_SECRET` on your server. Setup steps are in
+  [docs/GOOGLE.md](docs/GOOGLE.md)
+- The sign-in is locked with your `SECRET_KEY` and never sent to a device.
+  **Disconnect** tells Google to cancel it, then forgets the calendar
+- If Google ends the sign-in, the calendar says so, keeps what it had, and
+  offers **Connect again**
+
+**Fixed**
+
+- An all-day event showed on the day after as well
+
 ## 2.1
 
 A big one. Everything new is additive: your 2.0 data upgrades in place (a copy is

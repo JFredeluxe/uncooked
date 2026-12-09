@@ -107,7 +107,7 @@ Vault and context engine need no new service.
 ## Needs the owner, so it stays off or documented
 - Permission to add the `unpdf` npm package (pure JavaScript, no native code) so the Vault can read PDF text. Without it PDFs are saved and found by name and tag, and the app says so
 - A permanent Android signing key (owner creates and keeps it)
-- Google OAuth client credentials (Calendar, Gmail, Drive, Tasks) and any provider review
+- Google OAuth client credentials for Gmail, Drive and Tasks (Calendar is built in 2.2 and needs only the owner's own client, see docs/GOOGLE.md) and any provider review
 - A GitHub token or OAuth app for the GitHub connector
 - Testing calls, notifications, biometrics and widgets on a real phone
 - Trying real Mistral and OpenRouter responses (tests use a fake provider)

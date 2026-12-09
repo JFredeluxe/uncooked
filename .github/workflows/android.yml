@@ -37,13 +37,13 @@ jobs:
         run: ./gradlew --no-daemon assembleRelease assembleDebug
       - run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk dist/Uncooked-2.1.0.apk
-          "$ANDROID_HOME"/build-tools/36.0.0/apksigner verify --verbose --print-certs dist/Uncooked-2.1.0.apk
+          cp android/app/build/outputs/apk/release/app-release.apk dist/Uncooked-2.2.0.apk
+          "$ANDROID_HOME"/build-tools/36.0.0/apksigner verify --verbose --print-certs dist/Uncooked-2.2.0.apk
       # The one to download and put on a phone.
       - uses: actions/upload-artifact@v4
         with:
-          name: Uncooked-2.1.0-apk
-          path: dist/Uncooked-2.1.0.apk
+          name: Uncooked-2.2.0-apk
+          path: dist/Uncooked-2.2.0.apk
           if-no-files-found: error
       # Same app with test hooks, only for the emulator job below.
       - uses: actions/upload-artifact@v4
@@ -73,7 +73,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Ring the app on an emulator
-        run: bash scripts/android-smoke.sh apk/test-apk/app-debug.apk apk/Uncooked-2.1.0-apk/Uncooked-2.1.0.apk
+        run: bash scripts/android-smoke.sh apk/test-apk/app-debug.apk apk/Uncooked-2.2.0-apk/Uncooked-2.2.0.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

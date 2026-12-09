@@ -4,8 +4,14 @@ import { CalendarError, type CalendarSource } from './calendar.ts';
 import { parseIcs } from './ics.ts';
 import { checkFeedUrl, FetchRefused } from './safe-fetch.ts';
 import type { Store } from './store.ts';
+import type { CalEvent } from './ics.ts';
 
 export type FeedFetcher = (url: string) => Promise<string>;
+
+/** Reads a Google calendar that was connected with a sign-in rather than a link. */
+export interface GoogleReader {
+  pull(id: string): Promise<{ events: CalEvent[]; skipped: number }>;
+}
 
 export const SYNC_EVERY_MS = 3 * 3_600_000;
 const DAY_MS = 86_400_000;
@@ -24,6 +30,7 @@ export class CalendarSync {
     private readonly store: Store,
     private readonly fetchFeed: FeedFetcher,
     private readonly changed: () => void,
+    private readonly google: GoogleReader | null = null,
   ) {}
 
   start(everyMs = SYNC_EVERY_MS): void {
@@ -66,6 +73,7 @@ export class CalendarSync {
     if (this.running.has(id)) return source;
     this.running.add(id);
     try {
+      if (source.kind === 'google') return await this.syncGoogle(id);
       const link = this.store.calendar.link(id);
       if (!link) {
         const message = "The saved link can't be opened. Remove this calendar and add it again.";
@@ -88,11 +96,25 @@ export class CalendarSync {
     }
   }
 
-  /** Every link-based calendar not read in the last `olderThan` ms. One failing feed does not stop the rest. */
+  private async syncGoogle(id: string): Promise<CalendarSource> {
+    if (!this.google) throw new CalendarError('Google Calendar is not set up on this server.', 409);
+    try {
+      const { events, skipped } = await this.google.pull(id);
+      this.store.calendar.replaceEvents(id, events, { skipped, partial: 0 });
+    } catch (error) {
+      this.store.calendar.fail(id, (error as Error).message);
+      this.changed();
+      throw error;
+    }
+    this.changed();
+    return this.store.calendar.source(id)!;
+  }
+
+  /** Every link-based or Google calendar not read in the last `olderThan` ms. One failing feed does not stop the rest. */
   async syncAll(olderThan = 0, now = Date.now()): Promise<void> {
     for (const source of this.store.calendar.sources()) {
       if (this.stopped) return;
-      if (source.kind !== 'url' || (source.lastSync !== null && now - source.lastSync < olderThan)) continue;
+      if (source.kind === 'file' || (source.lastSync !== null && now - source.lastSync < olderThan)) continue;
       await this.sync(source.id).catch(() => {});
     }
   }

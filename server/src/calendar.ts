@@ -10,8 +10,8 @@ import type { CalEvent } from './ics.ts';
 export interface CalendarSource {
   id: string;
   name: string;
-  kind: 'url' | 'file';
-  /** Only the site the link points to, never the link itself. */
+  kind: 'url' | 'file' | 'google';
+  /** Only the site the link points to, never the link itself. For Google: the account's address. */
   host: string;
   lastSync: number | null;
   lastError: string;
@@ -41,7 +41,7 @@ export const SourceInput = z.object({
 });
 
 interface SourceRow {
-  id: string; name: string; kind: 'url' | 'file'; host: string; last_sync: number | null; last_error: string;
+  id: string; name: string; kind: 'url' | 'file' | 'google'; host: string; last_sync: number | null; last_error: string;
   event_count: number; skipped: number; partial: number; created_at: number;
 }
 interface EventRow {
@@ -74,11 +74,12 @@ export class Calendar {
     return row ? toSource(row) : null;
   }
 
-  /** Adds a source. A link is sealed; a file has none. */
-  add(input: { name: string; kind: 'url' | 'file'; url?: string; host?: string }): CalendarSource {
+  /** Adds a source. What it needs to be read again (a link, or Google's refresh token) is sealed; a file has none. */
+  add(input: { name: string; kind: 'url' | 'file' | 'google'; url?: string; secret?: string; host?: string }): CalendarSource {
     if (this.sources().length >= MAX_SOURCES) throw new CalendarError(`That's ${MAX_SOURCES} calendars already. Remove one first.`, 409);
     const id = randomUUID();
-    const box = input.url ? this.vault.seal(input.url) : null;
+    const sealed = input.secret ?? input.url;
+    const box = sealed ? this.vault.seal(sealed) : null;
     this.db
       .prepare(
         `INSERT INTO calendar_sources (id, name, kind, ciphertext, iv, tag, host, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -92,7 +93,19 @@ export class Calendar {
     return this.source(id);
   }
 
-  /** The saved link, for syncing. Null for a file, or when the secret key changed. */
+  /** Seals a new secret for a source, such as a fresh Google sign-in. */
+  reseal(id: string, secret: string): void {
+    const box = this.vault.seal(secret);
+    this.db.prepare('UPDATE calendar_sources SET ciphertext = ?, iv = ?, tag = ?, last_error = ? WHERE id = ?').run(box.ciphertext, box.iv, box.tag, '', id);
+  }
+
+  /** The source whose host is this (for Google, the account's address), if there is one of that kind. */
+  byHost(kind: 'url' | 'file' | 'google', host: string): CalendarSource | null {
+    const row = this.db.prepare('SELECT * FROM calendar_sources WHERE kind = ? AND host = ?').get(kind, host) as SourceRow | undefined;
+    return row ? toSource(row) : null;
+  }
+
+  /** The saved link (or Google refresh token), for syncing. Null for a file, or when the secret key changed. */
   link(id: string): string | null {
     const row = this.db.prepare('SELECT ciphertext, iv, tag FROM calendar_sources WHERE id = ?').get(id) as
       | { ciphertext: Buffer | null; iv: Buffer | null; tag: Buffer | null }
@@ -135,15 +148,18 @@ export class Calendar {
     this.db.prepare('UPDATE calendar_sources SET last_error = ?, last_sync = ? WHERE id = ?').run(message.slice(0, 200), now, id);
   }
 
-  /** Events that are on, or start, between two moments. */
+  /**
+   * Events that are on, or start, between two moments. An end is the first moment after the event,
+   * so an all-day event ends where the next day begins and must not show up on that day too.
+   */
   between(from: number, to: number, limit = 200): StoredEvent[] {
     return (
       this.db
         .prepare(
           `SELECT e.*, s.name AS source FROM calendar_events e JOIN calendar_sources s ON s.id = e.source_id
-           WHERE COALESCE(e.end, e.start) >= ? AND e.start <= ? ORDER BY e.start, e.title LIMIT ?`,
+           WHERE (COALESCE(e.end, e.start) > ? OR e.start >= ?) AND e.start <= ? ORDER BY e.start, e.title LIMIT ?`,
         )
-        .all(from, to, limit) as unknown as EventRow[]
+        .all(from, from, to, limit) as unknown as EventRow[]
     ).map(toEvent);
   }
 }

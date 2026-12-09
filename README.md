@@ -30,7 +30,7 @@ across your devices, no accounts. Runs on your own Mistral and/or OpenRouter key
 - **Vault** for your files (DOCX, text, Markdown, images), searchable, with answers that say which file they came from
 - **School:** classes, deadlines, weighted grades and "what do I need on the final". **Study:** flashcards, spaced repetition and quizzes made only from your own files
 - **Call history**, with a summary only when you ask, and **quiet hours**
-- **Calendar** from an `.ics` file or link, shown on Today
+- **Calendar** from Google (read only), or an `.ics` file or link, shown on Today
 - **Command palette** (`Ctrl/⌘ K`) and shortcuts on computers; the app opens offline with what it last saw
 - Auto model pick (off until you turn it on), a spending breakdown by model, and a cap with a warning before it
 
@@ -58,7 +58,7 @@ Android 8.1 or newer. It talks to your own server, so that has to be running and
 reachable from the phone.
 
 1. On the phone, download the newest build:
-   [Uncooked-2.1.0-apk.zip](https://nightly.link/JFredeluxe/uncooked/workflows/android/main/Uncooked-2.1.0-apk.zip)
+   [Uncooked-2.2.0-apk.zip](https://nightly.link/JFredeluxe/uncooked/workflows/android/main/Uncooked-2.2.0-apk.zip)
    (via [nightly.link](https://nightly.link), a third-party service, so no GitHub
    sign-in). Or sign in to GitHub and take it from **Actions → Android**, under
    **Artifacts**.
@@ -96,9 +96,10 @@ missing.
   ([how](docs/ANDROID-SIGNING.md)). You make it; it never goes in the repo
 - Reading text inside **PDFs** in the Vault. It needs one small open-source package
   (`unpdf`) added to the project. PDFs are kept and found by name and tag until then
-- Google Calendar, Gmail and GitHub connections. They are listed but off; they need
-  credentials from you. Calendar files and links work. A repeat rule the calendar
-  reader does not understand shows the event once and says so
+- Gmail and GitHub connections. They are listed but off; they need credentials
+  from you. Google Calendar works once you add your own Google credentials
+  ([how](docs/GOOGLE.md)); calendar files and links work with nothing. A repeat
+  rule the calendar reader does not understand shows the event once and says so
 - Email or bank connections. She can't send, cancel or pay anything
 - A widget that shows your tasks (the widget today is three buttons)
 - iPhone

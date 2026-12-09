@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { startFakeGoogle } from '../server/test/fake-google.ts';
 import { GOOD_MISTRAL, GOOD_ROUTER, startFakeProvider } from '../server/test/fake-provider.ts';
 
 const require = createRequire(import.meta.url);
@@ -42,10 +43,13 @@ const provider = await startFakeProvider({
 const dataDir = mkdtempSync(path.join(tmpdir(), 'uncooked-e2e-'));
 const port = 20000 + Math.floor(Math.random() * 20000);
 const base = `http://localhost:${port}`;
+// A stand-in for Google's sign-in and calendar, so the whole round trip runs without touching Google.
+const google = await startFakeGoogle({ clientId: 'e2e-client.apps.googleusercontent.com', clientSecret: 'e2e-client-secret' });
 const server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(root, 'server/dist/index.js')], {
   env: {
     ...process.env, PORT: String(port), DATA_DIR: dataDir, WEB_DIR: path.join(root, 'web/dist'),
     MISTRAL_BASE_URL: provider.mistralBaseUrl, OPENROUTER_BASE_URL: provider.openrouterBaseUrl,
+    PUBLIC_URL: base, GOOGLE_CLIENT_ID: 'e2e-client.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'e2e-client-secret', GOOGLE_BASE_URL: google.baseUrl,
     // The fake provider is local; don't send it through a proxy.
     NO_PROXY: '127.0.0.1,localhost',
   },
@@ -499,6 +503,36 @@ try {
   await p.getByRole('heading', { name: 'On your calendar' }).waitFor({ state: 'detached' });
   await tab('You');
   step('adds a calendar from a file, shows it on Today, refuses a private address, and removes it');
+
+  // Google Calendar: Connect, Google's page, back to the app, the event on Today, then Disconnect.
+  const dates = await p.evaluate(() => ({
+    today: new Date().toLocaleDateString('en-CA'),
+    tomorrow: new Date(Date.now() + 86_400_000).toLocaleDateString('en-CA'),
+  }));
+  google.events = [{ id: 'g1', summary: 'Chem lab from Google', start: { date: dates.today }, end: { date: dates.tomorrow } }];
+  const connectRow = p.getByRole('listitem').filter({ hasText: 'Connect Google Calendar' });
+  await connectRow.getByRole('button', { name: 'Connect', exact: true }).click();
+  await p.getByRole('heading', { name: 'Connected' }).waitFor();
+  assert.ok(p.url().startsWith(`${base}/api/connectors/google/callback`), 'came back to the app from Google');
+  assert.ok(google.log.some((entry) => entry.path.startsWith('/o/oauth2/v2/auth?')), 'went through Google\'s sign-in page');
+  await shot(p, '25f-google-connected');
+  await p.getByRole('link', { name: 'Open Uncooked' }).click();
+  await p.getByRole('tab', { name: /^Today/ }).waitFor();
+  await tab('Today');
+  await p.getByText('Chem lab from Google').waitFor();
+  await tab('You');
+  await section('Lyra');
+  await p.getByText('me@example.com, 1 event').waitFor();
+  await shot(p, '25g-google-source');
+  const refresh = google.lastRefresh;
+  await p.getByRole('button', { name: 'Disconnect Google Calendar' }).click();
+  await p.getByRole('button', { name: 'Disconnect?' }).click();
+  await p.getByText('me@example.com, 1 event').waitFor({ state: 'detached' });
+  assert.ok(google.revoked.includes(refresh), 'Google was told to cancel the sign-in');
+  await tab('Today');
+  await p.getByText('Chem lab from Google').waitFor({ state: 'detached' });
+  await tab('You');
+  step('connects Google Calendar through the sign-in round trip, shows it on Today, and disconnects for real');
 
   await tab('List');
   await addTask('Take out trash', 3, 'weekly');
@@ -1003,5 +1037,6 @@ try {
   await browser?.close();
   server.kill();
   await provider.close();
+  await google.close();
   rmSync(dataDir, { recursive: true, force: true });
 }

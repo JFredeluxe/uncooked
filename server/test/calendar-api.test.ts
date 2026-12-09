@@ -78,11 +78,11 @@ describe('calendar feeds', () => {
     expect((await built.app.inject({ method: 'GET', url: '/api/calendar' })).statusCode).toBe(401);
   });
 
-  it('lists what can be connected, and keeps Google and GitHub off', async () => {
+  it('lists what can be connected, and keeps Google off until it is set up, and GitHub off', async () => {
     const { connectors, calendars } = (await call('GET', '/api/connectors')).json();
     expect(calendars).toEqual([]);
     expect(connectors.map((c: { id: string; status: string }) => `${c.id}:${c.status}`)).toEqual(['calendar:ready', 'google:off', 'github:off']);
-    expect(connectors.find((c: { id: string }) => c.id === 'google').needs).toMatch(/OAuth/);
+    expect(connectors.find((c: { id: string }) => c.id === 'google').needs).toMatch(/GOOGLE_CLIENT_ID/);
   });
 
   it('adds a calendar from a link, reads its events, and never sends the link back', async () => {
@@ -98,6 +98,22 @@ describe('calendar feeds', () => {
     const raw = readFileSync(path.join(dataDir, 'lyra.db'));
     expect(raw.includes(Buffer.from('abc123secret'))).toBe(false);
     expect(built.store.calendar.link(source.id)).toBe(LINK);
+  });
+
+  it('shows an all-day event on its own day only, not again on the next', () => {
+    const { calendar } = built.store;
+    const source = calendar.add({ name: 'Days', kind: 'file' });
+    const DAY = 86_400_000;
+    const day = Date.UTC(2031, 4, 6); // midnight where the event is
+    const make = (uid: string, start: number, end: number | null, allDay: boolean) => ({ uid, title: uid, start, end, allDay, location: '', notes: '' });
+    calendar.replaceEvents(source.id, [
+      make('holiday', day, day + DAY, true), // all day: ends exactly where the next day starts
+      make('instant', day + DAY, null, false), // starts at the very moment the next day does
+      make('ends-at-midnight', day + DAY - 3600_000, day + DAY, false),
+    ], { skipped: 0, partial: 0 });
+    const titles = (from: number, to: number) => calendar.between(from, to).map((e) => e.title);
+    expect(titles(day, day + DAY - 1)).toEqual(['holiday', 'ends-at-midnight']);
+    expect(titles(day + DAY, day + 2 * DAY - 1)).toEqual(['instant']);
   });
 
   it('shows today\'s events, and a wider window when asked', async () => {

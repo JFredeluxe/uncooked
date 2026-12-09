@@ -57,9 +57,17 @@ function ago(at: number | null): string {
   return at ? `Read ${dueLabel(new Date(at).toISOString()).toLowerCase()}` : 'Not read yet';
 }
 
+/** Sends this device to Google's own sign-in page. On Android the app hands that page to the browser. */
+async function goToGoogle(): Promise<void> {
+  const { url } = await api<{ url: string }>('POST', '/api/connectors/google/start');
+  window.location.assign(url);
+}
+
 function SourceRow({ source, onChanged }: { source: CalendarSource; onChanged: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const google = source.kind === 'google';
+  const signedOut = google && /connect it again/i.test(source.lastError);
   const sync = async () => {
     setBusy(true);
     try {
@@ -72,7 +80,20 @@ function SourceRow({ source, onChanged }: { source: CalendarSource; onChanged: (
       onChanged();
     }
   };
-  const remove = () => api('DELETE', `/api/calendar/sources/${source.id}`).then(onChanged, (e) => toast(errorText(e)));
+  const reconnect = () => goToGoogle().catch((error) => toast(errorText(error)));
+  const remove = async () => {
+    try {
+      const done = await api<{ revoked?: boolean }>('DELETE', `/api/calendar/sources/${source.id}`);
+      if (google) {
+        toast(done.revoked === false
+          ? "Removed here. Google couldn't be reached, so remove Uncooked at myaccount.google.com/permissions too."
+          : 'Disconnected. Google no longer lets Uncooked in.');
+      }
+    } catch (error) {
+      toast(errorText(error));
+    }
+    onChanged();
+  };
   return (
     <li className="row">
       <span className="grow">
@@ -82,7 +103,7 @@ function SourceRow({ source, onChanged }: { source: CalendarSource; onChanged: (
         </span>
         {source.lastError
           ? <span className="small block cal-error" role="alert">{source.lastError} Showing what it had before.</span>
-          : source.kind === 'url' && <span className="small muted block">{ago(source.lastSync)}</span>}
+          : source.kind !== 'file' && <span className="small muted block">{ago(source.lastSync)}</span>}
         {(source.skipped > 0 || source.partial > 0) && (
           <span className="small muted block">
             {source.skipped > 0 && `${source.skipped} couldn't be read. `}
@@ -90,13 +111,18 @@ function SourceRow({ source, onChanged }: { source: CalendarSource; onChanged: (
           </span>
         )}
       </span>
-      {source.kind === 'url' && (
+      {signedOut ? (
+        <button type="button" className="pill" onClick={() => void reconnect()} aria-label={`Connect ${source.name} again`}>Connect again</button>
+      ) : source.kind !== 'file' && (
         <button type="button" className="pill" onClick={sync} disabled={busy} aria-label={`Refresh ${source.name}`}>
           {busy ? 'Reading…' : 'Refresh'}
         </button>
       )}
-      <ConfirmButton className="pill quiet" label={`Remove ${source.name}`} confirm="Remove?" onConfirm={() => void remove()}>
-        Remove
+      <ConfirmButton
+        className="pill quiet" label={`${google ? 'Disconnect' : 'Remove'} ${source.name}`}
+        confirm={google ? 'Disconnect?' : 'Remove?'} onConfirm={() => void remove()}
+      >
+        {google ? 'Disconnect' : 'Remove'}
       </ConfirmButton>
     </li>
   );
@@ -145,14 +171,42 @@ export function Connections({ revision }: { revision: number }) {
     }
   };
 
+  const [signing, setSigning] = useState(false);
+  const connectGoogle = async () => {
+    setSigning(true);
+    try {
+      await goToGoogle();
+    } catch (error) {
+      toast(errorText(error));
+      setSigning(false);
+    }
+  };
+
   const off = state?.connectors.filter((c) => c.status === 'off') ?? [];
+  const googleReady = state?.connectors.find((c) => c.id === 'google' && c.status === 'ready');
+  const hasGoogle = state?.calendars.some((source) => source.kind === 'google') ?? false;
   return (
     <>
       <Pane><ul>
         {state?.calendars.length === 0 && (
-          <li className="row muted">No calendars yet. Add the link from Google Calendar, Outlook, Apple or your school's Canvas.</li>
+          <li className="row muted">
+            {state.connectors.some((c) => c.id === 'google' && c.status === 'ready')
+              ? "No calendars yet. Connect Google, or add the link from Outlook, Apple or your school's Canvas."
+              : "No calendars yet. Add the link from Google Calendar, Outlook, Apple or your school's Canvas."}
+          </li>
         )}
         {state?.calendars.map((source) => <SourceRow key={source.id} source={source} onChanged={() => void load()} />)}
+        {googleReady && (
+          <li className="row">
+            <span className="grow">
+              {hasGoogle ? 'Add another Google account' : 'Connect Google Calendar'}
+              <span className="small muted block">{googleReady.about}</span>
+            </span>
+            <button type="button" className="pill" onClick={() => void connectGoogle()} disabled={signing}>
+              {signing ? 'Opening Google…' : 'Connect'}
+            </button>
+          </li>
+        )}
         <li className="row">
           <form className="memory-form cal-form" onSubmit={add}>
             <input
@@ -186,7 +240,7 @@ export function Connections({ revision }: { revision: number }) {
         ))}
       </ul></Pane>
       <p className="small muted note">
-        The link is stored encrypted on your server and never sent back to a device. Events are read every few hours, and only the title, time and place reach Lyra.
+        Links and Google sign-ins are stored encrypted on your server and never sent back to a device. Events are read every few hours, and only the title, time and place reach Lyra.
       </p>
     </>
   );

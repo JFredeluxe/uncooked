@@ -29,6 +29,7 @@ import { makeCompleter } from './study-gen.ts';
 import { CalendarError, SourceInput } from './calendar.ts';
 import { CalendarSync, type FeedFetcher } from './calendar-sync.ts';
 import { connectors } from './connectors.ts';
+import { CALLBACK_PATH, GoogleCalendar, GoogleError } from './google.ts';
 import { fetchFeed } from './safe-fetch.ts';
 import { instantOf, wallIn } from './time.ts';
 import { PlanError, Proposals } from './proposals.ts';
@@ -49,7 +50,9 @@ import { MAX_AUDIO_BYTES, MAX_SPOKEN_CHARS, Voice, wavSeconds } from './voice.ts
 const COOKIE = 'lyra_session';
 const COOKIE_AGE = 400 * 24 * 60 * 60; // the longest browsers allow
 const INVITE_MS = 10 * 60 * 1000;
-const PUBLIC = new Set(['/api/health', '/api/session', '/api/pair']);
+// The Google callback has no session: the browser comes back from google.com, and the login cookie is not sent
+// on that cross-site trip. It is protected by a one-time random value instead (see google.ts).
+const PUBLIC = new Set(['/api/health', '/api/session', '/api/pair', CALLBACK_PATH]);
 
 class HttpError extends Error {
   readonly statusCode: number;
@@ -291,7 +294,8 @@ export async function buildApp(
   push.follow(calls);
   const reminders = new Reminders(store, hub, push, () => calls.touch());
   const automations = new AutomationEngine({ store, hub, push, changed: () => calls.touch() });
-  const calendar = new CalendarSync(store, overrides.fetchFeed ?? ((url) => fetchFeed(url)), () => hub.broadcast({ type: 'calendar' }));
+  const google = new GoogleCalendar({ config, calendar: store.calendar, timeZone: () => store.timeZone() });
+  const calendar = new CalendarSync(store, overrides.fetchFeed ?? ((url) => fetchFeed(url)), () => hub.broadcast({ type: 'calendar' }), google);
   engine.onCallsChanged = () => {
     calls.tick();
     hub.broadcast({ type: 'calls', upcoming: calls.upcoming() });
@@ -1360,10 +1364,55 @@ export async function buildApp(
   });
 
   app.delete<{ Params: { id: string } }>('/api/calendar/sources/:id', async (request) => {
-    if (!store.calendar.remove(request.params.id)) throw new HttpError(404, 'No such calendar.');
+    const source = store.calendar.source(request.params.id);
+    if (!source) throw new HttpError(404, 'No such calendar.');
+    // A Google calendar is disconnected at Google too, so Uncooked no longer shows up in their account's list of apps.
+    const revoked = source.kind === 'google' ? (await guardAsync(() => google.disconnect(source.id))).revoked : undefined;
+    if (source.kind !== 'google') store.calendar.remove(source.id);
     hub.broadcast({ type: 'calendar' });
-    return { ok: true };
+    return { ok: true, ...(revoked === undefined ? {} : { revoked }) };
   });
+
+  // --- Google Calendar sign-in ---
+
+  app.post('/api/connectors/google/start', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async () =>
+    guard(() => google.start()),
+  );
+
+  /** A plain page for the browser that Google sends back. Nothing from the request is put in it. */
+  const returnPage = (ok: boolean, message: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
+<title>${ok ? 'Connected' : 'Not connected'} · Uncooked</title>
+<style>body{font:18px/1.5 system-ui,sans-serif;max-width:30rem;margin:18vh auto;padding:0 1.5rem}a{font-weight:600}</style></head>
+<body><h1>${ok ? 'Connected' : 'Not connected'}</h1><p>${message}</p><p><a href="/">Open Uncooked</a></p></body></html>`;
+
+  app.get<{ Querystring: { code?: string; state?: string; error?: string } }>(
+    CALLBACK_PATH,
+    { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (request, reply) => {
+      reply.type('text/html; charset=utf-8').header('referrer-policy', 'no-referrer').header('cache-control', 'no-store');
+      const { code, state, error } = request.query;
+      if (typeof error === 'string') {
+        return reply.status(400).send(returnPage(false, error === 'access_denied'
+          ? 'You said no, so nothing was connected.'
+          : "Google didn't finish connecting. Try again from Uncooked."));
+      }
+      if (typeof code !== 'string' || typeof state !== 'string' || code.length > 2048 || state.length > 128) {
+        return reply.status(400).send(returnPage(false, "That didn't look like a sign-in coming back from Google."));
+      }
+      try {
+        const source = await google.finish(code, state);
+        await calendar.sync(source.id).catch(() => {}); // a failed first read is shown on the calendar's row
+        hub.broadcast({ type: 'calendar' });
+        return reply.send(returnPage(true, 'Google Calendar is connected. Go back to Uncooked and it will show on Today.'));
+      } catch (failure) {
+        if (failure instanceof GoogleError || failure instanceof CalendarError) {
+          return reply.status(failure.status >= 500 ? 502 : failure.status).send(returnPage(false, failure.message));
+        }
+        throw failure;
+      }
+    },
+  );
 
   app.setNotFoundHandler((request, reply) => {
     if (hasWeb && request.method === 'GET' && !request.url.startsWith('/api/')) return reply.sendFile('index.html');

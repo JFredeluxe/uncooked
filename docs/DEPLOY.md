@@ -23,6 +23,9 @@ under **You → Setup**.
 | `SUPABASE_SECRET_KEY` | none | The `sb_secret_…` key for that project. Server only |
 | `VAULT_MAX_MB` | `500` | The most the Vault can ever hold. You choose a lower limit in the app |
 | `VAULT_FILE_MAX_MB` | `15` | The biggest single file the Vault accepts |
+| `GOOGLE_CLIENT_ID` | none | Turns on Google Calendar with the next one. From your own Google Cloud project, see [GOOGLE.md](GOOGLE.md) |
+| `GOOGLE_CLIENT_SECRET` | none | The matching secret. Set it as a secret variable on your host, never in a file you commit |
+| `GOOGLE_BASE_URL` | Google's servers | Only for testing against a stand-in |
 | `MISTRAL_BASE_URL` | Mistral's API | Only for testing against a stand-in |
 | `OPENROUTER_BASE_URL` | OpenRouter's API | Only for testing against a stand-in |
 | `DOMAIN` | none | Docker + Caddy setup only: the domain that points at your server |

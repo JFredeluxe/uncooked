@@ -23,6 +23,11 @@ export interface Config {
   vaultFileBytes: number;
   mistralBaseUrl: string;
   openrouterBaseUrl: string;
+  /** From the owner's own Google Cloud project. Without both, the Google connector stays off. */
+  googleClientId?: string;
+  googleClientSecret?: string;
+  /** Only for tests: stands in for Google's own addresses. */
+  googleBaseUrl?: string;
 }
 
 /** Reads the .env file at the top of the project, if there is one. */
@@ -84,5 +89,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     vaultFileBytes: megabytes(env.VAULT_FILE_MAX_MB, 15),
     mistralBaseUrl: env.MISTRAL_BASE_URL ?? 'https://api.mistral.ai/v1',
     openrouterBaseUrl: env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1',
+    googleClientId: pasted(env.GOOGLE_CLIENT_ID) || undefined,
+    googleClientSecret: pasted(env.GOOGLE_CLIENT_SECRET) || undefined,
+    googleBaseUrl: env.GOOGLE_BASE_URL?.replace(/\/$/, '') || undefined,
   };
 }
