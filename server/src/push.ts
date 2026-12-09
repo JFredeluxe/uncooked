@@ -3,16 +3,14 @@ import * as webpush from 'web-push';
 import type { CallCenter } from './calls.ts';
 import type { Config } from './config.ts';
 import type { PushTarget, Store } from './store.ts';
-import type { Call } from './types.ts';
+import type { Call, Nudge } from './types.ts';
 
 /** One push buzzes once, so a ringing call is sent again every few seconds. */
 const REBUZZ_MS = 8000;
 
-export interface PushPayload {
-  type: 'ring' | 'missed' | 'ended';
-  id: string;
-  reason: string;
-}
+export type PushPayload =
+  | { type: 'ring' | 'missed' | 'ended'; id: string; reason: string }
+  | { type: 'nudge'; id: string; title: string; body: string };
 
 export type Send = (target: PushTarget, payload: PushPayload) => Promise<void>;
 
@@ -37,7 +35,9 @@ export class Push {
     this.send =
       send ??
       (async (target, payload) => {
-        await webpush.sendNotification(target, JSON.stringify(payload), { vapidDetails, TTL: 60, urgency: 'high', timeout: 10_000 });
+        // A ring is useless a minute later; a reminder is still worth having after a nap.
+        const TTL = payload.type === 'nudge' ? 3600 : 60;
+        await webpush.sendNotification(target, JSON.stringify(payload), { vapidDetails, TTL, urgency: 'high', timeout: 10_000 });
       });
   }
 
@@ -47,6 +47,10 @@ export class Push {
       else if (call.status === 'missed') this.finish(call, 'missed');
       else if (call.status === 'answered' || call.status === 'declined') this.finish(call, 'ended');
     });
+  }
+
+  async nudge({ id, title, body }: Nudge): Promise<void> {
+    await this.deliver({ type: 'nudge', id, title, body });
   }
 
   stop(): void {

@@ -31,6 +31,8 @@ export class ChatEngine {
 
   /** Set by the app, so a call Lyra sets up while chatting is picked up at once. */
   onCallsChanged: () => void = () => {};
+  /** And so the phone learns about new reminder times. */
+  onTasksChanged: () => void = () => {};
 
   get busy(): boolean {
     return this.running !== null;
@@ -130,10 +132,17 @@ export class ChatEngine {
           const { result, action } = runTool(this.store, call.function.name, call.function.arguments);
           if (action) {
             actions.push(action);
-            if (action.type !== 'call_scheduled') this.hub.broadcast({ type: 'tasks', tasks: this.store.listTasks() });
+            if (action.type.startsWith('task_')) {
+              this.hub.broadcast({ type: 'tasks', tasks: this.store.listTasks() });
+              this.onTasksChanged();
+            } else if (action.type === 'remembered' || action.type === 'forgot') {
+              this.hub.broadcast({ type: 'memories', memories: this.store.listMemories() });
+            } else if (action.type === 'daily_set') {
+              this.hub.broadcast({ type: 'routines', routines: this.store.routines() });
+            }
             push(true);
           }
-          if (call.function.name.endsWith('_call')) this.onCallsChanged();
+          if (call.function.name.endsWith('_call') || call.function.name === 'lock_in') this.onCallsChanged();
           messages.push({
             role: 'tool',
             tool_call_id: call.id,
@@ -193,6 +202,8 @@ export class ChatEngine {
           tasks: this.store.listTasks(),
           canUseTools: model.tools,
           calls: this.store.callsWith('scheduled'),
+          memories: this.store.listMemories(),
+          routines: this.store.routines(),
           voice: onCall ? { calledAbout } : undefined,
         }),
       },

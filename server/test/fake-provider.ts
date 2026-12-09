@@ -129,6 +129,17 @@ export async function startFakeProvider(
       response.end('data: [DONE]\n\n');
     };
 
+    const tool = (name: string, args: unknown) => {
+      delta({ tool_calls: [{ index: 0, id: 'toolxx001', type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+      return done();
+    };
+    if (body.tools && last.role !== 'tool') {
+      const fact = /remember that (.+)/i.exec(text)?.[1];
+      if (fact) return tool('remember', { fact });
+      if (/lock me in/i.test(text)) return tool('lock_in', { minutes: 25, label: 'bio notes' });
+      if (/every morning/i.test(text)) return tool('set_daily_call', { on: true, time: '07:30' });
+    }
+
     if (/call me/i.test(text) && body.tools && last.role !== 'tool') {
       const args = JSON.stringify({ reason: 'your dentist visit', at: new Date(Date.now() + 3600_000).toISOString() });
       delta({ tool_calls: [{ index: 0, id: 'callxx001', type: 'function', function: { name: 'schedule_call', arguments: args } }] });

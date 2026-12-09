@@ -27,8 +27,11 @@ export interface ModelGroup {
 export type MessageStatus = 'ok' | 'streaming' | 'stopped' | 'error';
 
 export interface Action {
-  type: 'task_added' | 'task_updated' | 'task_done' | 'call_scheduled';
-  /** The task, or for call_scheduled the call. */
+  type:
+    | 'task_added' | 'task_updated' | 'task_done'
+    | 'call_scheduled' | 'focus_started' | 'daily_set'
+    | 'remembered' | 'forgot';
+  /** The task, call or memory this is about. */
   taskId: string;
   title: string;
   due: string | null;
@@ -55,8 +58,41 @@ export interface Task {
   /** ISO 8601, or null for "no date". */
   due: string | null;
   done: boolean;
+  /** How it comes back once done. Empty for one-off tasks. */
+  repeat: Repeat;
+  doneAt: number | null;
   createdAt: number;
 }
+
+export type Repeat = '' | 'daily' | 'weekdays' | 'weekly' | 'monthly';
+
+export const REPEATS: readonly Repeat[] = ['', 'daily', 'weekdays', 'weekly', 'monthly'];
+
+/** Something Lyra knows about the user. */
+export interface Memory {
+  id: string;
+  text: string;
+  createdAt: number;
+}
+
+/** A reminder that has gone off. */
+export interface Nudge {
+  id: string;
+  title: string;
+  body: string;
+  createdAt: number;
+}
+
+/** The things Lyra does on her own schedule. */
+export interface Routines {
+  reminders: { on: boolean; lead: number };
+  dailyCall: { on: boolean; time: string };
+}
+
+export const DEFAULT_ROUTINES: Routines = {
+  reminders: { on: true, lead: 30 },
+  dailyCall: { on: false, time: '08:00' },
+};
 
 export interface Device {
   id: string;
@@ -67,9 +103,13 @@ export interface Device {
 
 export type CallStatus = 'scheduled' | 'ringing' | 'answered' | 'declined' | 'missed' | 'cancelled';
 
+/** Empty for an ordinary call, "daily" for the rundown, "focus" for the end of a lock-in. */
+export type CallKind = '' | 'daily' | 'focus';
+
 /** A call Lyra makes to the user. */
 export interface Call {
   id: string;
+  kind: CallKind;
   reason: string;
   /** When it should ring, in ms since 1970. */
   at: number;

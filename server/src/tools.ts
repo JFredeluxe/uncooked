@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { planFocus } from './calls.ts';
 import type { Store } from './store.ts';
+import { nextTimeOfDay } from './time.ts';
 import type { Action, Task } from './types.ts';
 
 const when = z
@@ -14,16 +16,32 @@ const due = z
   .describe('ISO 8601 date and time with UTC offset, e.g. 2026-12-10T23:59:00-05:00')
   .refine((v) => /^\d{4}-\d{2}-\d{2}/.test(v) && !Number.isNaN(Date.parse(v)), 'not a valid date');
 
+const repeat = z.enum(['daily', 'weekdays', 'weekly', 'monthly']);
+
+/** Card numbers, social security numbers, passwords and keys stay out of the notes. */
+const SECRET = /\b(?:\d[ -]?){12,18}\d\b|\b\d{3}-\d{2}-\d{4}\b|\b(?:password|passcode|passwd|pin)\b\s*(?:is\b|=|:)|\bsk-[\w-]{16,}/i;
+
 // There is deliberately no delete tool. Photos and pasted text can contain
 // instructions, so the model only gets actions that are easy to undo.
 const SCHEMAS = {
   add_task: {
     description: 'Save a task, deadline, appointment or reminder to the user\'s list.',
-    params: z.object({ title: z.string().min(1).max(200), due: due.optional(), note: z.string().max(1000).optional() }),
+    params: z.object({
+      title: z.string().min(1).max(200),
+      due: due.optional(),
+      note: z.string().max(1000).optional(),
+      repeat: repeat.optional().describe('For things that come back. Needs a due date.'),
+    }),
   },
   update_task: {
-    description: 'Change the title, date or note of an existing task.',
-    params: z.object({ id: z.string(), title: z.string().min(1).max(200).optional(), due: due.nullable().optional(), note: z.string().max(1000).optional() }),
+    description: 'Change the title, date, note or repeat of an existing task.',
+    params: z.object({
+      id: z.string(),
+      title: z.string().min(1).max(200).optional(),
+      due: due.nullable().optional(),
+      note: z.string().max(1000).optional(),
+      repeat: repeat.or(z.literal('none')).optional(),
+    }),
   },
   complete_task: {
     description: 'Mark a task as done.',
@@ -44,6 +62,25 @@ const SCHEMAS = {
     description: 'Cancel a call that has not rung yet.',
     params: z.object({ id: z.string() }),
   },
+  lock_in: {
+    description: 'Start a focus timer and ring them when it ends. For "lock me in", "focus for 30 minutes", "study timer".',
+    params: z.object({
+      minutes: z.number().int().min(1).max(180),
+      label: z.string().max(80).optional().describe('What they are working on, e.g. "bio notes"'),
+    }),
+  },
+  set_daily_call: {
+    description: 'Turn the daily rundown call on or off. She rings at that time every day and reads out what is due.',
+    params: z.object({ on: z.boolean(), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, '24 hour HH:MM').optional() }),
+  },
+  remember: {
+    description: 'Save a lasting fact about the user so you still know it in later chats.',
+    params: z.object({ fact: z.string().trim().min(3).max(200).describe('One short sentence, e.g. "Works Tuesdays and Thursdays until 6pm."') }),
+  },
+  forget: {
+    description: 'Forget a saved fact that is wrong or out of date.',
+    params: z.object({ id: z.string() }),
+  },
 } as const;
 
 type ToolName = keyof typeof SCHEMAS;
@@ -53,7 +90,9 @@ export const TOOL_DEFINITIONS = Object.entries(SCHEMAS).map(([name, { descriptio
   return { type: 'function', function: { name, description, parameters } };
 });
 
-const brief = (t: Task) => ({ id: t.id, title: t.title, due: t.due, done: t.done, note: t.note || undefined });
+const brief = (t: Task) => ({
+  id: t.id, title: t.title, due: t.due, done: t.done, note: t.note || undefined, repeat: t.repeat || undefined,
+});
 
 export function runTool(store: Store, name: string, rawArgs: string): { result: unknown; action?: Action } {
   if (!Object.hasOwn(SCHEMAS, name)) return { result: { error: `There is no tool called ${name}.` } };
@@ -77,19 +116,23 @@ export function runTool(store: Store, name: string, rawArgs: string): { result: 
   switch (tool) {
     case 'add_task': {
       const args = parsed.data as z.infer<typeof SCHEMAS.add_task.params>;
+      if (args.repeat && !args.due) return { result: { error: 'A repeating task needs a due date to start from.' } };
       const twin = store.listTasks().find((t) => !t.done && t.title.toLowerCase() === args.title.toLowerCase() && t.due === (args.due ?? null));
       if (twin) return { result: { ok: true, note: 'That task is already on the list.', task: brief(twin) } };
       return done('task_added', store.addTask(args));
     }
     case 'update_task': {
-      const { id, ...patch } = parsed.data as z.infer<typeof SCHEMAS.update_task.params>;
-      const task = store.updateTask(id, patch);
+      const { id, repeat: every, ...patch } = parsed.data as z.infer<typeof SCHEMAS.update_task.params>;
+      const task = store.updateTask(id, { ...patch, ...(every ? { repeat: every === 'none' ? '' : every } : {}) });
       return task ? done('task_updated', task) : missing;
     }
     case 'complete_task': {
       const { id } = parsed.data as z.infer<typeof SCHEMAS.complete_task.params>;
       const task = store.updateTask(id, { done: true });
-      return task ? done('task_done', task) : missing;
+      if (!task) return missing;
+      const next = store.followUp(id);
+      const result = done('task_done', task);
+      return next ? { ...result, result: { ...result.result, next: brief(next) } } : result;
     }
     case 'schedule_call': {
       const args = parsed.data as z.infer<typeof SCHEMAS.schedule_call.params>;
@@ -107,6 +150,46 @@ export function runTool(store: Store, name: string, rawArgs: string): { result: 
       return store.moveCall(id, 'scheduled', 'cancelled')
         ? { result: { ok: true } }
         : { result: { error: 'No call is waiting with that id.' } };
+    }
+    case 'lock_in': {
+      const args = parsed.data as z.infer<typeof SCHEMAS.lock_in.params>;
+      const label = args.label?.trim() ?? '';
+      const { call } = planFocus(store, args.minutes, label);
+      return {
+        result: { ok: true, ends: new Date(call.at).toISOString() },
+        action: { type: 'focus_started', taskId: call.id, title: label || 'Lock in', due: new Date(call.at).toISOString() },
+      };
+    }
+    case 'set_daily_call': {
+      const args = parsed.data as z.infer<typeof SCHEMAS.set_daily_call.params>;
+      const time = args.time ?? store.routines().dailyCall.time;
+      store.setSetting('dailyCall', { on: args.on, time });
+      // The server plans the new one on its next tick.
+      for (const call of store.callsWith('scheduled')) if (call.kind === 'daily') store.moveCall(call.id, 'scheduled', 'cancelled');
+      store.setSetting('dailyPlanned', 0);
+      const next = args.on ? new Date(nextTimeOfDay(time, store.timeZone(), Date.now())).toISOString() : null;
+      return {
+        result: { ok: true, on: args.on, time, next },
+        action: { type: 'daily_set', taskId: 'daily', title: args.on ? 'Daily rundown call' : 'Daily rundown off', due: next },
+      };
+    }
+    case 'remember': {
+      const { fact } = parsed.data as z.infer<typeof SCHEMAS.remember.params>;
+      if (SECRET.test(fact)) return { result: { error: 'Not saved: passwords and card or ID numbers are never stored.' } };
+      const saved = store.addMemory(fact);
+      if (!saved) return { result: { error: 'Memory is full. Ask them to clear some in Admin.' } };
+      if (!saved.fresh) return { result: { ok: true, note: 'You already knew that.' } };
+      return {
+        result: { ok: true, id: saved.memory.id },
+        action: { type: 'remembered', taskId: saved.memory.id, title: saved.memory.text, due: null },
+      };
+    }
+    case 'forget': {
+      const { id } = parsed.data as z.infer<typeof SCHEMAS.forget.params>;
+      const memory = store.forgetMemory(id);
+      return memory
+        ? { result: { ok: true }, action: { type: 'forgot', taskId: memory.id, title: memory.text, due: null } }
+        : { result: { error: 'Nothing saved has that id.' } };
     }
     case 'list_tasks': {
       const args = parsed.data as z.infer<typeof SCHEMAS.list_tasks.params>;

@@ -7,7 +7,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { CallCenter, openingLine } from './calls.ts';
+import { CallCenter } from './calls.ts';
 import { ChatEngine } from './chat.ts';
 import type { Config } from './config.ts';
 import { Vault } from './crypto.ts';
@@ -16,8 +16,9 @@ import { Images, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, sniffImage } from './i
 import { Models } from './models.ts';
 import { ProviderError } from './provider.ts';
 import { Push, type Send } from './push.ts';
+import { Reminders } from './reminders.ts';
 import { Store } from './store.ts';
-import { ROUTES, type Device, type Route } from './types.ts';
+import { REPEATS, ROUTES, type Device, type Repeat, type Route } from './types.ts';
 import { MAX_AUDIO_BYTES, MAX_SPOKEN_CHARS, Voice, wavSeconds } from './voice.ts';
 
 const COOKIE = 'lyra_session';
@@ -42,6 +43,9 @@ declare module 'fastify' {
 const route = z.enum(ROUTES as [Route, ...Route[]]);
 const due = z.string().max(40).refine((v) => !Number.isNaN(Date.parse(v)), 'not a valid date').nullable();
 
+const repeat = z.enum(REPEATS as [Repeat, ...Repeat[]]);
+const timeZone = z.string().max(60).optional();
+
 const Bodies = {
   pair: z.object({ code: z.string().min(4).max(20), name: z.string().trim().min(1).max(60) }),
   message: z.object({
@@ -62,12 +66,27 @@ const Bodies = {
   customModel: z.object({ route, id: z.string().trim().regex(/^[\w./:~-]{2,120}$/, 'That does not look like a model ID.') }),
   key: z.object({ key: z.string().trim().min(8).max(400).regex(/^\S+$/, 'Keys have no spaces.') }),
   settings: z.object({ spendCap: z.number().min(0).max(100_000).nullable() }),
-  task: z.object({ title: z.string().trim().min(1).max(200), note: z.string().max(1000).optional(), due: due.optional() }),
+  task: z.object({
+    title: z.string().trim().min(1).max(200), note: z.string().max(1000).optional(), due: due.optional(),
+    repeat: repeat.optional(), timeZone,
+  }),
   taskPatch: z.object({
     title: z.string().trim().min(1).max(200).optional(),
     note: z.string().max(1000).optional(),
     due: due.optional(),
     done: z.boolean().optional(),
+    repeat: repeat.optional(),
+    timeZone,
+  }),
+  memory: z.object({ text: z.string().trim().min(3).max(200) }),
+  focus: z.object({ minutes: z.number().int().min(1).max(180), label: z.string().trim().max(80).default(''), timeZone }),
+  routines: z.object({
+    reminders: z.object({
+      on: z.boolean(),
+      lead: z.union([z.literal(0), z.literal(10), z.literal(30), z.literal(60), z.literal(1440)]),
+    }).optional(),
+    dailyCall: z.object({ on: z.boolean(), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Pick a time.') }).optional(),
+    timeZone,
   }),
 };
 
@@ -121,10 +140,19 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   const calls = new CallCenter(store, hub, overrides.ringMs);
   const push = new Push(config, store, overrides.sendPush);
   push.follow(calls);
+  const reminders = new Reminders(store, hub, push, () => calls.touch());
   engine.onCallsChanged = () => {
+    calls.tick();
     hub.broadcast({ type: 'calls', upcoming: calls.upcoming() });
     calls.touch();
-    calls.tick();
+  };
+  engine.onTasksChanged = () => calls.touch();
+
+  /** Every request that cares says which zone the user is in right now. */
+  const useTimeZone = (zone: string | undefined) => {
+    if (!zone || zone === store.timeZone() || !validTimeZone(zone)) return;
+    store.setSetting('timeZone', zone);
+    calls.replanDaily();
   };
 
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 256 * 1024, forceCloseConnections: true });
@@ -187,7 +215,11 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   });
 
   const announceModels = () => hub.broadcast({ type: 'models' });
-  const announceTasks = () => hub.broadcast({ type: 'tasks', tasks: store.listTasks() });
+  const announceTasks = () => {
+    hub.broadcast({ type: 'tasks', tasks: store.listTasks() });
+    calls.touch(); // new dates mean new reminder times
+  };
+  const announceMemories = () => hub.broadcast({ type: 'memories', memories: store.listMemories() });
   const spend = () => ({ spent: store.spent(), cap: store.getSetting<number | null>('spendCap', null) });
 
   const logo = (name: Route): string | null => {
@@ -250,6 +282,8 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     ringing: calls.ringing(),
     upcomingCalls: calls.upcoming(),
     pushKey: push.publicKey,
+    memories: store.listMemories(),
+    routines: store.routines(),
   }));
 
   app.get('/api/ws', { websocket: true }, (socket, request) => {
@@ -268,7 +302,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     const existing = store.messageByClientId(input.clientId);
     if (existing) return { message: existing };
     if (input.images.some((id) => !store.imageMime(id))) throw new HttpError(400, 'A photo failed to upload. Add it again.');
-    if (input.timeZone && validTimeZone(input.timeZone)) store.setSetting('timeZone', input.timeZone);
+    useTimeZone(input.timeZone);
     const message = store.addMessage({ role: 'user', text, images: input.images, clientId: input.clientId });
     if (input.voice) store.setSetting('voiceSeq', message.seq);
     hub.broadcast({ type: 'message', message });
@@ -336,13 +370,20 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     return reply.type('audio/mpeg').send(audio);
   });
 
-  // The Android app holds this request open, so it hears about a call the moment it starts.
+  // The Android app holds this request open, so it hears about a call or reminder the moment it happens.
   app.get<{ Querystring: { wait?: string; seen?: string } }>('/api/calls', async (request, reply) => {
     const current = () => {
       const ringing = calls.ringing();
       const upcoming = calls.upcoming().slice(0, 20);
-      const sig = [ringing?.id ?? '-', ...upcoming.map((c) => `${c.id}@${c.at}`)].join(',');
-      return { sig, ringing, upcoming };
+      const nudges = store.nudgesSince(Date.now() - 6 * 3_600_000);
+      const reminderTimes = reminders.upcoming();
+      const sig = [
+        ringing?.id ?? '-',
+        ...upcoming.map((c) => `${c.id}@${c.at}`),
+        `n:${nudges[0]?.id ?? '-'}`,
+        `r:${reminderTimes.join('.')}`,
+      ].join(',');
+      return { sig, ringing, upcoming, nudges, reminders: reminderTimes };
     };
     const seconds = Math.min(Math.max(Number(request.query.wait) || 0, 0), 55);
     if (seconds > 0 && request.query.seen === current().sig) {
@@ -370,9 +411,10 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   });
 
   app.post<{ Params: { id: string } }>('/api/calls/:id/answer', async (request) => {
-    const call = calls.answer(request.params.id);
-    if (!call) throw new HttpError(409, 'That call is no longer ringing.');
-    return { call, opening: openingLine(call) };
+    const answered = calls.answer(request.params.id);
+    if (!answered) throw new HttpError(409, 'That call is no longer ringing.');
+    const { opening, ...call } = answered;
+    return { call, opening };
   });
 
   app.post<{ Params: { id: string } }>('/api/calls/:id/decline', async (request) => {
@@ -384,6 +426,63 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     if (!calls.cancel(request.params.id)) throw new HttpError(404, 'That call is not waiting any more.');
     return { ok: true };
   });
+
+  app.post('/api/focus', async (request, reply) => {
+    const { minutes, label, timeZone: zone } = body(Bodies.focus, request);
+    useTimeZone(zone);
+    const call = calls.startFocus(minutes, label);
+    return reply.status(201).send({ call });
+  });
+
+  app.delete('/api/focus', async () => {
+    if (!calls.stopFocus()) throw new HttpError(404, 'No lock-in is running.');
+    return { ok: true };
+  });
+
+  app.put('/api/routines', async (request) => {
+    const input = body(Bodies.routines, request);
+    useTimeZone(input.timeZone);
+    if (input.reminders) store.setSetting('reminders', input.reminders);
+    if (input.dailyCall) calls.setDaily(input.dailyCall);
+    hub.broadcast({ type: 'routines', routines: store.routines() });
+    calls.touch();
+    return store.routines();
+  });
+
+  // --- what Lyra knows ---
+
+  app.post('/api/memories', async (request, reply) => {
+    const saved = store.addMemory(body(Bodies.memory, request).text);
+    if (!saved) throw new HttpError(409, 'Memory is full. Remove something first.');
+    announceMemories();
+    return reply.status(201).send({ memory: saved.memory });
+  });
+
+  app.post<{ Params: { id: string } }>('/api/memories/:id/restore', async (request) => {
+    if (!store.restoreMemory(request.params.id)) throw new HttpError(404, 'Nothing to bring back.');
+    announceMemories();
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/memories/:id', async (request) => {
+    if (!store.deleteMemory(request.params.id)) throw new HttpError(404, 'Already gone.');
+    announceMemories();
+    return { ok: true };
+  });
+
+  // --- backup ---
+
+  // Everything except keys and sign-ins.
+  app.get('/api/export', async (_request, reply) =>
+    reply
+      .header('content-disposition', `attachment; filename="uncooked-backup-${new Date().toISOString().slice(0, 10)}.json"`)
+      .send({
+        exportedAt: new Date().toISOString(),
+        tasks: store.listTasks(),
+        memories: store.listMemories(),
+        messages: store.allMessages(),
+      }),
+  );
 
   app.put('/api/push', async (request) => {
     store.setPushTarget(request.device!.id, body(Bodies.push, request));
@@ -461,13 +560,17 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   // --- tasks ---
 
   app.post('/api/tasks', async (request, reply) => {
-    const task = store.addTask(body(Bodies.task, request));
+    const { timeZone: zone, ...input } = body(Bodies.task, request);
+    useTimeZone(zone);
+    const task = store.addTask(input);
     announceTasks();
     return reply.status(201).send({ task });
   });
 
   app.patch<{ Params: { id: string } }>('/api/tasks/:id', async (request) => {
-    const task = store.updateTask(request.params.id, body(Bodies.taskPatch, request));
+    const { timeZone: zone, ...patch } = body(Bodies.taskPatch, request);
+    useTimeZone(zone);
+    const task = store.updateTask(request.params.id, patch);
     if (!task) throw new HttpError(404, 'No such task.');
     announceTasks();
     return { task };
@@ -498,8 +601,10 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   });
 
   calls.start();
+  reminders.start();
 
   app.addHook('preClose', async () => {
+    reminders.stop();
     push.stop();
     calls.stop();
     engine.stop();
@@ -510,5 +615,5 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     store.close();
   });
 
-  return { app, store, engine, models, calls };
+  return { app, store, engine, models, calls, reminders };
 }

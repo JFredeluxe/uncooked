@@ -1,16 +1,41 @@
 // Lyra ringing you. Calls wait in the database until their time, ring every
 // device, and end up answered, declined or missed.
 import type { Hub } from './hub.ts';
+import { rundown } from './rundown.ts';
 import type { Store } from './store.ts';
-import type { Call } from './types.ts';
+import { nextTimeOfDay } from './time.ts';
+import type { Call, Routines } from './types.ts';
 
 export const RING_MS = 45_000;
 /** A call that came due while the server was off still rings if it is this fresh. */
 const LATE_MS = 10 * 60_000;
 const TICK_MS = 1000;
 
-export const openingLine = (call: Call): string =>
-  call.reason ? `Hey, it's Lyra. I'm calling about ${call.reason}.` : "Hey, it's Lyra. What's up?";
+const FOCUS = 'your lock-in';
+
+/** What the call is about, as it reads after "Lyra is calling about". */
+export const focusReason = (label: string): string => (label ? `${FOCUS} on ${label}` : FOCUS);
+
+function focusEnd(call: Call): string {
+  const minutes = Math.max(1, Math.round((call.at - call.createdAt) / 60_000));
+  const on = call.reason.startsWith(`${FOCUS} on `) ? ` on ${call.reason.slice(FOCUS.length + 4)}` : '';
+  return `Time's up! You locked in for ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}${on}. How did it go?`;
+}
+
+/** Cancels any lock-in already counting down and starts a new one. */
+export function planFocus(store: Store, minutes: number, label: string): { call: Call; replaced: Call[] } {
+  const replaced = store
+    .callsWith('scheduled')
+    .filter((c) => c.kind === 'focus')
+    .flatMap((c) => store.moveCall(c.id, 'scheduled', 'cancelled') ?? []);
+  return { call: store.addCall(focusReason(label), Date.now() + minutes * 60_000, 'focus'), replaced };
+}
+
+export function openingLine(call: Call, store: Store, now = Date.now()): string {
+  if (call.kind === 'daily') return rundown(store.listTasks(), store.timeZone(), now);
+  if (call.kind === 'focus') return focusEnd(call);
+  return call.reason ? `Hey, it's Lyra. I'm calling about ${call.reason}.` : "Hey, it's Lyra. What's up?";
+}
 
 export class CallCenter {
   private timer: NodeJS.Timeout | null = null;
@@ -74,7 +99,45 @@ export class CallCenter {
     return call;
   }
 
+  startFocus(minutes: number, label: string): Call {
+    const { call, replaced } = planFocus(this.store, minutes, label);
+    replaced.forEach((old) => this.announce(old));
+    this.announce(call);
+    return call;
+  }
+
+  stopFocus(): boolean {
+    const running = this.upcoming().filter((c) => c.kind === 'focus');
+    running.forEach((c) => this.cancel(c.id));
+    return running.length > 0;
+  }
+
+  /** Switches the daily rundown on, off or to a new time. */
+  setDaily(daily: Routines['dailyCall']): void {
+    this.store.setSetting('dailyCall', daily);
+    this.replanDaily();
+  }
+
+  /** After the time or the time zone changes. */
+  replanDaily(now = Date.now()): void {
+    for (const call of this.upcoming()) if (call.kind === 'daily') this.cancel(call.id);
+    this.store.setSetting('dailyPlanned', 0);
+    this.planDaily(now);
+  }
+
+  /** Keeps the next rundown on the books while it is switched on. */
+  private planDaily(now: number): void {
+    const { dailyCall } = this.store.routines();
+    if (!dailyCall.on || this.upcoming().some((c) => c.kind === 'daily')) return;
+    // One that was skipped stays skipped: plan the one after it.
+    const after = Math.max(now, this.store.getSetting('dailyPlanned', 0));
+    const at = nextTimeOfDay(dailyCall.time, this.store.timeZone(), after);
+    this.store.setSetting('dailyPlanned', at);
+    this.announce(this.store.addCall('your daily rundown', at, 'daily'));
+  }
+
   tick(now = Date.now()): void {
+    this.planDaily(now);
     for (const call of this.upcoming()) {
       if (call.at > now) break;
       if (now - call.at > LATE_MS) this.miss(call.id, 'scheduled');
@@ -82,17 +145,20 @@ export class CallCenter {
     }
   }
 
-  answer(id: string): Call | null {
+  answer(id: string): (Call & { opening: string }) | null {
     const call = this.settle(id, 'answered');
     if (!call) return null;
     this.store.setSetting('lastCall', { reason: call.reason, answeredAt: Date.now() });
-    this.post(openingLine(call));
-    return call;
+    // Remembered, so the screen and the chat say exactly the same thing.
+    const opening = openingLine(call, this.store);
+    this.post(opening);
+    return Object.assign(call, { opening });
   }
 
   decline(id: string): Call | null {
     const call = this.settle(id, 'declined');
-    if (call?.reason) this.post(`No worries, you were busy. I was calling about ${call.reason}.`);
+    if (call?.kind) this.post(openingLine(call, this.store));
+    else if (call?.reason) this.post(`No worries, you were busy. I was calling about ${call.reason}.`);
     return call;
   }
 
@@ -122,7 +188,11 @@ export class CallCenter {
     const call = this.store.moveCall(id, from, 'missed');
     if (!call) return;
     this.announce(call);
-    this.post(`I tried calling you${call.reason ? ` about ${call.reason}` : ''}. Tap the phone whenever you're free.`);
+    this.post(
+      call.kind
+        ? openingLine(call, this.store)
+        : `I tried calling you${call.reason ? ` about ${call.reason}` : ''}. Tap the phone whenever you're free.`,
+    );
   }
 
   private post(text: string): void {

@@ -4,7 +4,11 @@ import path from 'node:path';
 // SQLite that ships inside Node, so installing never needs a compiler.
 import { DatabaseSync } from 'node:sqlite';
 import { hashToken, newPairCode, newToken, normalizeCode, type Vault } from './crypto.ts';
-import type { Action, Call, CallStatus, Device, Message, MessageStatus, Route, Task } from './types.ts';
+import { deadline, nextDue, wallIn } from './time.ts';
+import {
+  DEFAULT_ROUTINES, type Action, type Call, type CallKind, type CallStatus, type Device, type Memory,
+  type Message, type MessageStatus, type Nudge, type Repeat, type Route, type Routines, type Task,
+} from './types.ts';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS devices (
@@ -34,7 +38,23 @@ CREATE TABLE IF NOT EXISTS calls (
 CREATE TABLE IF NOT EXISTS push_targets (
   device_id TEXT PRIMARY KEY, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS memories (
+  id TEXT PRIMARY KEY, text TEXT NOT NULL, created_at INTEGER NOT NULL, forgotten_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS nudges (id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
 `;
+
+/** Columns added since the alpha, so an existing database upgrades in place. */
+const COLUMNS: [table: string, column: string, definition: string][] = [
+  ['tasks', 'repeat', "TEXT NOT NULL DEFAULT ''"],
+  ['tasks', 'repeat_day', 'INTEGER'],
+  ['tasks', 'spawned_from', 'TEXT'],
+  ['tasks', 'reminded', 'TEXT'],
+  ['tasks', 'done_at', 'INTEGER'],
+  ['calls', 'kind', "TEXT NOT NULL DEFAULT ''"],
+];
+
+export const MAX_MEMORIES = 100;
 
 /** Where to reach a closed app. The same shape browsers hand out. */
 export interface PushTarget {
@@ -46,9 +66,13 @@ interface MessageRow {
   seq: number; id: string; role: 'user' | 'assistant'; text: string; images: string; actions: string;
   model: string | null; status: MessageStatus; error: string | null; client_id: string | null; created_at: number;
 }
-interface TaskRow { id: string; title: string; note: string; due: string | null; done: number; created_at: number }
+interface TaskRow {
+  id: string; title: string; note: string; due: string | null; done: number; created_at: number;
+  repeat: Repeat; repeat_day: number | null; spawned_from: string | null; reminded: string | null; done_at: number | null;
+}
+interface MemoryRow { id: string; text: string; created_at: number }
 interface DeviceRow { id: string; name: string; created_at: number; last_seen: number }
-interface CallRow { id: string; reason: string; at: number; status: CallStatus; created_at: number }
+interface CallRow { id: string; kind: CallKind; reason: string; at: number; status: CallStatus; created_at: number }
 
 const toMessage = (r: MessageRow): Message => ({
   seq: r.seq, id: r.id, role: r.role, text: r.text,
@@ -56,13 +80,17 @@ const toMessage = (r: MessageRow): Message => ({
   model: r.model, status: r.status, error: r.error, clientId: r.client_id, createdAt: r.created_at,
 });
 const toTask = (r: TaskRow): Task => ({
-  id: r.id, title: r.title, note: r.note, due: r.due, done: r.done === 1, createdAt: r.created_at,
+  id: r.id, title: r.title, note: r.note, due: r.due, done: r.done === 1,
+  repeat: r.repeat, doneAt: r.done_at, createdAt: r.created_at,
 });
+const toMemory = (r: MemoryRow): Memory => ({ id: r.id, text: r.text, createdAt: r.created_at });
 const toDevice = (r: DeviceRow): Device => ({
   id: r.id, name: r.name, createdAt: r.created_at, lastSeen: r.last_seen,
 });
 
-const toCall = (r: CallRow): Call => ({ id: r.id, reason: r.reason, at: r.at, status: r.status, createdAt: r.created_at });
+const toCall = (r: CallRow): Call => ({
+  id: r.id, kind: r.kind, reason: r.reason, at: r.at, status: r.status, createdAt: r.created_at,
+});
 
 export class Store {
   readonly db: DatabaseSync;
@@ -74,6 +102,10 @@ export class Store {
     this.db = new DatabaseSync(path.join(dataDir, 'lyra.db'), { timeout: 5000 });
     this.db.exec('PRAGMA journal_mode = WAL');
     this.db.exec(SCHEMA);
+    for (const [table, column, definition] of COLUMNS) {
+      const present = this.db.prepare(`SELECT 1 FROM pragma_table_info(?) WHERE name = ?`).get(table, column);
+      if (!present) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
   }
 
   /** Call once when the server starts, never from a second process. */
@@ -111,6 +143,17 @@ export class Store {
     this.db
       .prepare('INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value')
       .run(name, JSON.stringify(value));
+  }
+
+  timeZone(): string {
+    return this.getSetting('timeZone', 'UTC');
+  }
+
+  routines(): Routines {
+    return {
+      reminders: this.getSetting('reminders', DEFAULT_ROUTINES.reminders),
+      dailyCall: this.getSetting('dailyCall', DEFAULT_ROUTINES.dailyCall),
+    };
   }
 
   // --- pairing and devices ---
@@ -264,6 +307,10 @@ export class Store {
     return row.seq ?? 0;
   }
 
+  allMessages(): Message[] {
+    return (this.db.prepare('SELECT * FROM messages ORDER BY seq').all() as unknown as MessageRow[]).map(toMessage);
+  }
+
   /** Deletes the whole chat and returns the ids of the images that went with it. */
   clearChat(): string[] {
     return this.transaction(() => {
@@ -300,35 +347,131 @@ export class Store {
     return row ? toTask(row) : null;
   }
 
-  addTask(input: { title: string; note?: string; due?: string | null }): Task {
+  private anchorDay(due: string): number {
+    return wallIn(deadline(due, this.timeZone()), this.timeZone()).day;
+  }
+
+  addTask(input: { title: string; note?: string; due?: string | null; repeat?: Repeat }): Task {
     const id = randomUUID();
+    const due = input.due ?? null;
+    // Nothing can repeat without a date to repeat from.
+    const repeat = due ? (input.repeat ?? '') : '';
     this.db
-      .prepare('INSERT INTO tasks (id, title, note, due, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(id, input.title, input.note ?? '', input.due ?? null, Date.now());
+      .prepare('INSERT INTO tasks (id, title, note, due, repeat, repeat_day, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, input.title, input.note ?? '', due, repeat, due ? this.anchorDay(due) : null, Date.now());
     return this.getTask(id)!;
   }
 
-  updateTask(id: string, patch: Partial<Pick<Task, 'title' | 'note' | 'due' | 'done'>>): Task | null {
-    const current = this.getTask(id);
-    if (!current) return null;
-    const next = { ...current, ...patch };
-    this.db
-      .prepare('UPDATE tasks SET title = ?, note = ?, due = ?, done = ? WHERE id = ?')
-      .run(next.title, next.note, next.due, next.done ? 1 : 0, id);
-    return next;
+  updateTask(id: string, patch: Partial<Pick<Task, 'title' | 'note' | 'due' | 'done' | 'repeat'>>): Task | null {
+    return this.transaction(() => {
+      const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id) as TaskRow | undefined;
+      if (!row) return null;
+      const current = toTask(row);
+      const next = { ...current, ...patch };
+      if (!next.due) next.repeat = '';
+      const anchor = next.due && (next.due !== current.due || row.repeat_day === null) ? this.anchorDay(next.due) : row.repeat_day;
+      const doneAt = next.done ? (current.done ? current.doneAt : Date.now()) : null;
+      this.db
+        .prepare('UPDATE tasks SET title = ?, note = ?, due = ?, done = ?, done_at = ?, repeat = ?, repeat_day = ? WHERE id = ?')
+        .run(next.title, next.note, next.due, next.done ? 1 : 0, doneAt, next.repeat, anchor, id);
+
+      if (!current.done && next.done && next.repeat && next.due && !this.followUp(id)) {
+        const due = nextDue(next.due, next.repeat, this.timeZone(), anchor ?? 1);
+        this.db
+          .prepare(
+            `INSERT INTO tasks (id, title, note, due, repeat, repeat_day, spawned_from, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(randomUUID(), next.title, next.note, due, next.repeat, anchor, id, Date.now());
+      }
+      // Un-ticking takes back the next one it made.
+      if (current.done && !next.done) this.db.prepare('DELETE FROM tasks WHERE spawned_from = ? AND done = 0').run(id);
+      return this.getTask(id);
+    });
+  }
+
+  /** The next occurrence created when a repeating task was ticked off. */
+  followUp(id: string): Task | null {
+    const row = this.db.prepare('SELECT * FROM tasks WHERE spawned_from = ?').get(id) as TaskRow | undefined;
+    return row ? toTask(row) : null;
   }
 
   deleteTask(id: string): boolean {
     return this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes > 0;
   }
 
+  /** Open dated tasks that have not had a reminder for their current date. */
+  awaitingReminder(): Task[] {
+    return (
+      this.db
+        .prepare('SELECT * FROM tasks WHERE done = 0 AND due IS NOT NULL AND (reminded IS NULL OR reminded != due)')
+        .all() as unknown as TaskRow[]
+    ).map(toTask);
+  }
+
+  markReminded(task: Task): void {
+    this.db.prepare('UPDATE tasks SET reminded = ? WHERE id = ?').run(task.due, task.id);
+  }
+
+  addNudge(title: string, body: string, now = Date.now()): Nudge {
+    const nudge = { id: randomUUID(), title, body, createdAt: now };
+    this.db.prepare('DELETE FROM nudges WHERE created_at < ?').run(now - 7 * 86_400_000);
+    this.db.prepare('INSERT INTO nudges (id, title, body, created_at) VALUES (?, ?, ?, ?)').run(nudge.id, title, body, now);
+    return nudge;
+  }
+
+  nudgesSince(since: number): Nudge[] {
+    const rows = this.db
+      .prepare('SELECT id, title, body, created_at AS createdAt FROM nudges WHERE created_at >= ? ORDER BY created_at DESC LIMIT 10')
+      .all(since);
+    return rows.map((r) => ({ ...r })) as unknown as Nudge[];
+  }
+
+  // --- memories ---
+
+  listMemories(): Memory[] {
+    return (
+      this.db.prepare('SELECT * FROM memories WHERE forgotten_at IS NULL ORDER BY created_at, rowid').all() as unknown as MemoryRow[]
+    ).map(toMemory);
+  }
+
+  /** Saves a fact, or returns the identical one already there. Null when there is no room. */
+  addMemory(text: string): { memory: Memory; fresh: boolean } | null {
+    const known = this.listMemories();
+    const twin = known.find((m) => m.text.toLowerCase() === text.toLowerCase());
+    if (twin) return { memory: twin, fresh: false };
+    if (known.length >= MAX_MEMORIES) return null;
+    const memory = { id: randomUUID(), text, createdAt: Date.now() };
+    this.db.prepare('INSERT INTO memories (id, text, created_at) VALUES (?, ?, ?)').run(memory.id, text, memory.createdAt);
+    return { memory, fresh: true };
+  }
+
+  /** Hides a memory but keeps it long enough to be undone. */
+  forgetMemory(id: string): Memory | null {
+    this.db.prepare('DELETE FROM memories WHERE forgotten_at < ?').run(Date.now() - 30 * 86_400_000);
+    const changed = this.db
+      .prepare('UPDATE memories SET forgotten_at = ? WHERE id = ? AND forgotten_at IS NULL')
+      .run(Date.now(), id).changes;
+    if (!changed) return null;
+    return toMemory(this.db.prepare('SELECT * FROM memories WHERE id = ?').get(id) as unknown as MemoryRow);
+  }
+
+  restoreMemory(id: string): boolean {
+    return this.db.prepare('UPDATE memories SET forgotten_at = NULL WHERE id = ? AND forgotten_at IS NOT NULL').run(id).changes > 0;
+  }
+
+  /** Gone for good. Used when the user removes it themselves. */
+  deleteMemory(id: string): boolean {
+    return this.db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes > 0;
+  }
+
   // --- calls ---
 
-  addCall(reason: string, at: number): Call {
+  addCall(reason: string, at: number, kind: CallKind = ''): Call {
     const id = randomUUID();
     this.db
-      .prepare(`INSERT INTO calls (id, reason, at, status, created_at) VALUES (?, ?, ?, 'scheduled', ?)`)
-      .run(id, reason, at, Date.now());
+      .prepare(`INSERT INTO calls (id, kind, reason, at, status, created_at) VALUES (?, ?, ?, ?, 'scheduled', ?)`)
+      .run(id, kind, reason, at, Date.now());
     return this.getCall(id)!;
   }
 
