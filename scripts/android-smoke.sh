@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the app on an Android emulator, connects it to a real server on this
-# machine, and checks that a call rings, can be answered and can be declined.
+# machine, and checks sharing into the app, the home screen shortcuts, that a
+# call rings and can be answered or declined, and that a reminder buzzes.
 # Usage (after `npm ci && npm run build`): bash scripts/android-smoke.sh app-debug.apk [release.apk]
 set -eu
 
@@ -101,6 +102,50 @@ shot 1-app
 service_running() { adb shell dumpsys activity services $APP | grep -q 'CallService'; }
 eventually 20 "the call service is running" service_running
 
+say "Sharing words from another app"
+adb shell am start -W -a android.intent.action.SEND -t text/plain -n $APP/.MainActivity \
+  --es android.intent.extra.TEXT sharedfromanotherapp >/dev/null
+shared_words() { screen_xml | grep -q 'sharedfromanotherapp'; }
+eventually 30 "the shared words are waiting in the message box" shared_words
+shot 4-shared-words
+if api "$SERVER/api/state" | grep -q sharedfromanotherapp; then fail "a share was sent without asking"; fi
+
+say "Sharing a photo from another app"
+adb push web/public/icons/icon-512.png /sdcard/Pictures/uncooked-smoke.png >/dev/null
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Pictures/uncooked-smoke.png >/dev/null
+media_id() {
+  adb shell content query --uri content://media/external/images/media --projection _id:_display_name 2>/dev/null \
+    | grep uncooked-smoke | sed -n 's/.*_id=\([0-9]*\).*/\1/p' | head -1
+}
+indexed() { [ -n "$(media_id)" ]; }
+eventually 30 "the test photo is in the gallery" indexed
+PHOTO="content://media/external/images/media/$(media_id)"
+# -d is only there so that `am`, unlike a real share sheet, hands over read access.
+adb shell am start -W -a android.intent.action.SEND -t image/png -n $APP/.MainActivity -d "$PHOTO" \
+  --eu android.intent.extra.STREAM "$PHOTO" --grant-read-uri-permission >/dev/null
+shared_photo() { screen_xml | grep -q 'Remove photo 1'; }
+eventually 40 "the shared photo is attached, ready to send" shared_photo
+shot 5-shared-photo
+
+say "Home screen shortcuts"
+shortcuts_listed() {
+  local dump
+  dump=$(adb shell dumpsys shortcut)
+  echo "$dump" | grep -q 'id=call' && echo "$dump" | grep -q 'id=focus' && echo "$dump" | grep -q 'id=list'
+}
+eventually 30 "the three shortcuts are registered" shortcuts_listed
+# Only the launcher may use them, so standing in for it takes root.
+timeout 60 adb root >/dev/null || true
+timeout 60 adb wait-for-device
+sleep 3
+adb shell am start -W -n $APP/.ShortcutActivity -d uncooked://do/list >/dev/null
+list_open() { screen_xml | grep -q 'Back to chat'; }
+eventually 30 "the list shortcut opens the list" list_open
+shot 6-shortcut
+adb shell input keyevent KEYCODE_BACK
+list_closed() { ! list_open; }
+eventually 20 "back closes the list" list_closed
+
 away() { ! adb shell dumpsys activity activities | grep ResumedActivity | grep -q "$APP/.MainActivity"; }
 asleep() { adb shell dumpsys power | grep -qE "mWakefulness=(Asleep|Dozing)"; }
 ring() {
@@ -141,6 +186,18 @@ ring "rent"
 eventually 30 "the full-screen call appears" call_screen
 tap Decline
 eventually 30 "the server sees it declined" said "I was calling about rent"
+
+say "A reminder with the app closed and the screen off"
+api -X PUT "$SERVER/api/routines" -d '{"reminders":{"on":true,"lead":0}}' >/dev/null
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell input keyevent KEYCODE_HOME
+eventually 30 "the app is in the background" away
+adb shell input keyevent KEYCODE_SLEEP
+eventually 30 "the screen is off" asleep
+DUE=$(date -u -d '+3 minutes' +%Y-%m-%dT%H:%M:00Z)
+api -X POST "$SERVER/api/tasks" -d "{\"title\":\"smoke rent reminder\",\"due\":\"$DUE\"}" >/dev/null
+reminded() { adb shell dumpsys notification --noredact | grep -q 'smoke rent reminder'; }
+eventually 200 "the reminder buzzes the phone" reminded
 
 adb logcat -d > "$OUT/logcat.txt" || true
 if grep -A8 "FATAL EXCEPTION" "$OUT/logcat.txt" | grep -q "$APP"; then fail "the app crashed"; fi

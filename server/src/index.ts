@@ -8,7 +8,7 @@ const { app, store } = await buildApp(config);
 await app.listen({ host: config.host, port: config.port });
 
 const url = config.publicUrl ?? `http://localhost:${config.port}`;
-console.log(`Uncooked Alpha 0.1 is running at ${url}`);
+console.log(`Uncooked 1.0 is running at ${url}`);
 
 if (store.listDevices().length === 0) {
   const { code } = store.createPairCode(24 * 60 * 60 * 1000);

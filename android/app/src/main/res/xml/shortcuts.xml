@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_call"
+        android:shortcutId="call"
+        android:shortcutShortLabel="@string/shortcut_call">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="uncooked://do/call"
+            android:targetClass="com.jfredeluxe.uncooked.ShortcutActivity"
+            android:targetPackage="com.jfredeluxe.uncooked" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_focus"
+        android:shortcutId="focus"
+        android:shortcutShortLabel="@string/shortcut_focus">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="uncooked://do/focus"
+            android:targetClass="com.jfredeluxe.uncooked.ShortcutActivity"
+            android:targetPackage="com.jfredeluxe.uncooked" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_list"
+        android:shortcutId="list"
+        android:shortcutShortLabel="@string/shortcut_list">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="uncooked://do/list"
+            android:targetClass="com.jfredeluxe.uncooked.ShortcutActivity"
+            android:targetPackage="com.jfredeluxe.uncooked" />
+    </shortcut>
+</shortcuts>

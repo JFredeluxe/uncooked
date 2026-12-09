@@ -8,6 +8,7 @@ import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -40,10 +41,14 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONObject;
 
 import java.net.HttpURLConnection;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** The app: a setup screen, then Uncooked as served by the user's own server. */
 public class MainActivity extends Activity {
@@ -53,6 +58,11 @@ public class MainActivity extends Activity {
 
     /** True while the app is in front, so the call service stays quiet. */
     static volatile boolean onScreen;
+    /** Set by ShortcutActivity. Other apps cannot reach this, unlike an intent extra. */
+    static volatile String shortcut;
+
+    /** A share or shortcut waiting for the page to collect it. */
+    private final AtomicReference<String> pending = new AtomicReference<>();
 
     private FrameLayout root;
     private WebView web;
@@ -72,6 +82,8 @@ public class MainActivity extends Activity {
         root.setOnApplyWindowInsetsListener(this::pad);
         setContentView(root);
         applyTestSetup(getIntent());
+        // Not again when Android rebuilds the screen from the recents list.
+        if (saved == null) takeShare(getIntent());
 
         String answer = takeAnswer(getIntent());
         if (Server.url(this) == null) showSetup(null);
@@ -126,10 +138,40 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        takeShare(intent);
         String id = takeAnswer(intent);
         if (id == null || web == null) return;
         if (loaded) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('uncooked:answer',{detail:'" + id + "'}))", null);
         else web.loadUrl(Server.url(this) + "/#answer=" + id);
+    }
+
+    // --- shares and shortcuts ---
+
+    private void takeShare(Intent intent) {
+        if (!Shared.is(intent) || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        Intent share = new Intent(intent);
+        intent.setAction(null); // taken
+        Context app = getApplicationContext();
+        new Thread(() -> {
+            JSONObject launch = Shared.read(app, share);
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                if (launch != null) deliver(launch.toString());
+                else Toast.makeText(this, "Lyra can only take text and photos", Toast.LENGTH_LONG).show();
+            });
+        }).start();
+    }
+
+    private void takeShortcut() {
+        String action = shortcut;
+        shortcut = null;
+        if (action != null) deliver("{\"do\":\"" + action + "\"}");
+    }
+
+    /** The page collects this itself once it is up; the event is for when it already is. */
+    private void deliver(String launch) {
+        pending.set(launch);
+        if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('uncooked:launch'))", null);
     }
 
     // --- setup ---
@@ -435,8 +477,8 @@ public class MainActivity extends Activity {
         Server.prefs(this).edit().putBoolean("offered", true).apply();
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Let Lyra call this phone?")
-                .setMessage("It rings like a real call, even when the app is closed. Android will ask you to allow "
-                        + "notifications and background use.")
+                .setMessage("It rings like a real call and buzzes your reminders, even when the app is closed. "
+                        + "Android will ask you to allow notifications and background use.")
                 .setPositiveButton("Turn on", (dialog, which) -> enableRinging())
                 .setNegativeButton("Not now", null)
                 .show();
@@ -490,6 +532,12 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String takeLaunch() {
+            String launch = pending.getAndSet(null);
+            return launch == null ? "" : launch;
+        }
+
+        @JavascriptInterface
         public String ringState() {
             return MainActivity.this.ringState();
         }
@@ -525,6 +573,7 @@ public class MainActivity extends Activity {
         CallService.reconsider();
         CallService.poke(this);
         notifyPage();
+        takeShortcut();
     }
 
     @Override

@@ -19,15 +19,16 @@ import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URLEncoder;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * Holds a request open to the user's server so the phone can ring the moment
- * Lyra calls. No third-party push service is involved.
+ * Lyra calls, and buzz for reminders. No third-party push service is involved.
  */
 public class CallService extends Service {
     private static final String POKE = "poke";
@@ -88,7 +89,7 @@ public class CallService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         instance = this;
         Calls.createChannels(this);
-        Notification note = listening("Lyra can ring this phone");
+        Notification note = listening("Lyra can ring and remind this phone");
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(Calls.NOTE_LISTENING, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         } else {
@@ -185,8 +186,15 @@ public class CallService extends Service {
                     backoff = 2_000;
                     JSONObject ringing = state.optJSONObject("ringing");
                     JSONArray upcoming = state.getJSONArray("upcoming");
-                    main.post(() -> apply(ringing));
-                    setAlarms(upcoming);
+                    // A server older than the app has no reminders to give.
+                    JSONArray nudges = state.optJSONArray("nudges");
+                    JSONArray reminders = state.optJSONArray("reminders");
+                    main.post(() -> {
+                        apply(ringing);
+                        if (running && nudges != null) Nudges.show(this, nudges, MainActivity.onScreen);
+                    });
+                    setCallAlarms(upcoming);
+                    setReminderAlarms(reminders);
                 } else {
                     if (reply.status == 401) show("Open Uncooked to pair this phone again");
                     sleep(reply.status == 401 ? 60_000 : backoff);
@@ -232,25 +240,38 @@ public class CallService extends Service {
     }
 
     /** A planned call also gets an alarm, which fires even if the phone is dozing. */
-    private void setAlarms(JSONArray upcoming) {
-        AlarmManager alarms = getSystemService(AlarmManager.class);
-        Set<String> wanted = new HashSet<>();
+    private void setCallAlarms(JSONArray upcoming) {
+        Map<String, Long> wanted = new HashMap<>();
         for (int i = 0; i < Math.min(upcoming.length(), 10); i++) {
             JSONObject call = upcoming.optJSONObject(i);
             String id = call == null ? null : Calls.cleanId(call.optString("id"));
-            if (id == null) continue;
-            wanted.add(id);
-            long at = call.optLong("at") + 1_500;
-            boolean exact = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms();
-            if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(id));
-            else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(id));
+            if (id != null) wanted.put(id, call.optLong("at") + 1_500);
         }
-        Set<String> old = Server.prefs(this).getStringSet("alarms", new HashSet<>());
-        for (String id : old) {
-            // A call that just started ringing has left the list; its alarm already fired.
-            if (!wanted.contains(id)) alarms.cancel(alarm(id));
+        setAlarms("alarms", wanted);
+    }
+
+    /** The server checks for reminders every few seconds, so wake just after each is due. */
+    private void setReminderAlarms(JSONArray times) {
+        Map<String, Long> wanted = new HashMap<>();
+        for (int i = 0; times != null && i < Math.min(times.length(), 10); i++) {
+            long at = times.optLong(i);
+            if (at > 0) wanted.put("reminder-" + at, at + 3_000);
         }
-        Server.prefs(this).edit().putStringSet("alarms", wanted).apply();
+        setAlarms("reminderAlarms", wanted);
+    }
+
+    private void setAlarms(String name, Map<String, Long> wanted) {
+        AlarmManager alarms = getSystemService(AlarmManager.class);
+        boolean exact = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms();
+        for (Map.Entry<String, Long> entry : wanted.entrySet()) {
+            if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, entry.getValue(), alarm(entry.getKey()));
+            else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, entry.getValue(), alarm(entry.getKey()));
+        }
+        for (String id : Server.prefs(this).getStringSet(name, new HashSet<>())) {
+            // One that just went off has left the list; its alarm already fired.
+            if (!wanted.containsKey(id)) alarms.cancel(alarm(id));
+        }
+        Server.prefs(this).edit().putStringSet(name, new HashSet<>(wanted.keySet())).apply();
     }
 
     private PendingIntent alarm(String id) {

@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.0
+
+New
+
+- **Cooked meter.** The orb and a bar warm up as things pile up, from
+  Uncooked to Burnt, with an "Uncook me" button when it gets bad
+- **Lock in.** A focus timer; Lyra calls you when it is over
+- **Morning rundown.** Turn it on and she calls each day with what's due
+- **Reminders** before things are due, as a text from her and a buzz
+- **Repeating tasks:** daily, weekdays, weekly, monthly
+- **Memory.** She remembers what you tell her to; read and delete it in Admin
+- **Voice notes** in the message box
+- **Android:** share text or photos to Lyra from other apps, long-press the icon
+  for Call, Lock in and Your list, and reminder notifications
+- **Backup:** download your data from Admin
+- A free public address in one double-click (`go-online-windows.bat`)
+
+Changed
+
+- A cleaner look: Admin split into Lyra, Setup and Devices; better phone layout
+- Only a proxy on the same machine or private network is believed about who is
+  calling, which matters once the app has a public address
+
+Updating from the alpha: your data carries over. On Android, remove the alpha app
+first, then install 1.0 and pair again.
+
+Known limits: tested with a stand-in for Mistral and OpenRouter and on an
+Android emulator, not with real keys or on a real phone.
+
 ## Alpha 0.1 (0.1.0-alpha)
 
 First alpha.

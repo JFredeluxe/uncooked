@@ -21,6 +21,7 @@ final class Calls {
     static final String CHANNEL_CALLS = "calls";
     static final String CHANNEL_LISTENING = "listening";
     static final String CHANNEL_MISSED = "missed";
+    static final String CHANNEL_REMINDERS = "reminders";
     static final String EXTRA_ID = "answer";
     static final String EXTRA_REASON = "reason";
     static final int NOTE_LISTENING = 1;
@@ -47,6 +48,7 @@ final class Calls {
         manager.createNotificationChannel(listening);
 
         manager.createNotificationChannel(new NotificationChannel(CHANNEL_MISSED, "Missed calls", NotificationManager.IMPORTANCE_DEFAULT));
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL_REMINDERS, "Reminders", NotificationManager.IMPORTANCE_HIGH));
     }
 
     /** Only ids the server could have made are passed on to the page or the address. */

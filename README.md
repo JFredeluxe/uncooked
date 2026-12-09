@@ -1,4 +1,4 @@
-# Uncooked (Alpha 0.1)
+# Uncooked 1.0
 
 Your own assistant, **Lyra**, in a texting-style app. One private server, synced
 across your devices, no accounts. Runs on your own Mistral and/or OpenRouter keys.
@@ -13,6 +13,13 @@ across your devices, no accounts. Runs on your own Mistral and/or OpenRouter key
 - Live sync between every paired device
 - Voice calls: tap the phone icon and talk to Lyra
 - Lyra calls you: ask her ("call me at 6 about the quiz") and she rings
+- **Cooked meter:** shows how behind you are, and offers to dig you out
+- **Lock in:** a focus timer that ends with a call ("lock me in for 25 min")
+- **Morning rundown:** a daily call with what's due ("call me every morning at 8")
+- **Reminders** before deadlines, and **repeating tasks** ("rent on the 1st, every month")
+- **Memory:** "remember I have class Tuesdays". See and delete it in Admin
+- Voice notes: tap the mic by the message box
+- Backup: **Admin → Devices** downloads your data (API keys are left out)
 
 ## Calls
 
@@ -25,9 +32,9 @@ the only key you have. Each call costs a little; it counts toward your cap.
   screen. With it closed, the [Android app](#the-android-app) rings full screen
   with your ringtone; a browser install shows a buzzing notification with
   **Answer** and **Decline**.
-- Turn it on first, on each device: **Admin → Calls**. **Ring me** tests it.
+- Turn it on first, on each device: **Admin → Lyra → Calls**. **Ring me** tests it.
 
-Calls need the app opened over **https** (Option A or B below), or on
+Calls need the app opened over **https** (any option below), or on
 `localhost`. Your server has to be running at the time of the call.
 
 ## The Android app
@@ -35,13 +42,18 @@ Calls need the app opened over **https** (Option A or B below), or on
 Android 8.1 or newer. It talks to your own server, so that has to be running and
 reachable from the phone.
 
-1. On the phone, sign in to GitHub and open this repository's **Actions** tab,
-   then **Android**, then the newest green run. Under **Artifacts**, download
-   **Uncooked-0.1.0-alpha-apk**.
+1. On the phone, download the newest build:
+   [Uncooked-1.0.0-apk.zip](https://nightly.link/JFredeluxe/uncooked/workflows/android/main/Uncooked-1.0.0-apk.zip)
+   (via [nightly.link](https://nightly.link), a third-party service, so no GitHub
+   sign-in). Or sign in to GitHub and take it from **Actions → Android**, under
+   **Artifacts**.
 2. Open the zip, tap the `.apk`, and allow installing from that app when asked.
 3. Type your server's address, or paste a pairing link from
-   **Admin → Pair a new device**.
+   **Admin → Devices → Pair a new device**.
 4. Say **Turn on** when it offers to let Lyra call, and allow what Android asks.
+
+The app also adds **Send to Lyra** to the share menu (it fills the message box
+and waits for you to press send), and shortcuts when you long-press its icon.
 
 Each build is signed with its own throwaway key, so remove the old app before
 installing a newer one. The app keeps a quiet "waiting for calls" notification;
@@ -52,9 +64,8 @@ missing.
 ## Not built yet
 
 - A permanent signing key for the Android app, so updates install over it
-- Reminder notifications other than calls
 - Calendar, email or bank connections. She can't send, cancel or pay anything
-- Voice messages and PDF or other file attachments
+- PDF or other file attachments
 - Fingerprint lock for key changes
 
 ## Try it on your computer
@@ -124,7 +135,7 @@ You need a Linux server with Docker, and a domain pointed at it.
 
 ## Add another device
 
-On a paired device: **Admin → Pair a new device**, then scan the code or open the
+On a paired device: **Admin → Devices → Pair a new device**, then scan the code or open the
 link. Codes work once and last 10 minutes.
 
 Locked out of every device? On the server run `npm run pair`
