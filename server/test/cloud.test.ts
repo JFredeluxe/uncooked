@@ -9,6 +9,7 @@ import { loadConfig } from '../src/config.ts';
 
 // A stand-in for the few Supabase Storage routes the server uses.
 const KEY = 'sb_secret_test';
+const OLD_KEY = 'eyJ.old.service_role';
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
   'base64',
@@ -34,8 +35,13 @@ beforeEach(async () => {
     request.on('end', () => {
       const body = Buffer.concat(chunks);
       const reply = (status: number, content: string | Buffer = '{}') => response.writeHead(status).end(content);
-      if (request.headers.apikey !== KEY) return reply(401);
-      const route = request.url!.replace('/storage/v1/', '');
+      const { apikey, authorization } = request.headers;
+      if (apikey !== KEY && apikey !== OLD_KEY) return reply(401);
+      // Like the real thing: a new key sent as a Bearer token is not a valid login.
+      if (apikey === KEY && authorization) return reply(401, 'Invalid JWT');
+      if (apikey === OLD_KEY && authorization !== `Bearer ${OLD_KEY}`) return reply(401);
+      const [route = '', query] = request.url!.replace('/storage/v1/', '').split('?');
+      if (request.method === 'GET' && route.startsWith('object/') && !query?.startsWith('cacheNonce=')) return reply(400);
       if (route === 'bucket/uncooked') return bucket ? reply(200, JSON.stringify(bucket)) : reply(400, notFound);
       if (route === 'bucket') {
         bucket = { public: JSON.parse(body.toString()).public };
@@ -99,6 +105,12 @@ describe('keeping data in Supabase', () => {
     expect(image.rawPayload.equals(PNG)).toBe(true);
     expect(existsSync(path.join(second.dataDir, 'snapshot.db'))).toBe(false);
     await second.app.close();
+  });
+
+  it('works with an old service_role key too', async () => {
+    const app = await boot({ SUPABASE_SECRET_KEY: OLD_KEY });
+    expect(files.has('lyra.db.gz')).toBe(true);
+    await app.app.close();
   });
 
   it('backs up changes while running, without waiting for shutdown', async () => {

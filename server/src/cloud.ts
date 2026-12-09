@@ -27,7 +27,13 @@ export class Cloud {
       return await fetch(`${this.url}/storage/v1/${route}`, {
         method,
         body: typeof body === 'string' || body === undefined ? body : new Uint8Array(body),
-        headers: { apikey: this.key, authorization: `Bearer ${this.key}`, ...headers },
+        // New secret keys go in "apikey" only; Supabase reads a Bearer value as a
+        // login token and rejects them. Old service_role keys are such a token.
+        headers: {
+          apikey: this.key,
+          ...(this.key.startsWith('sb_') ? {} : { authorization: `Bearer ${this.key}` }),
+          ...headers,
+        },
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch (error) {
@@ -57,7 +63,8 @@ export class Cloud {
 
   /** null means "there is no such file". Every other problem throws. */
   async download(name: string): Promise<Buffer | null> {
-    const response = await this.call('GET', `object/${BUCKET}/${name}`);
+    // A unique query skips Supabase's cache, which could hand back an older copy.
+    const response = await this.call('GET', `object/${BUCKET}/${name}?cacheNonce=${Date.now()}`);
     if (response.ok) return Buffer.from(await response.arrayBuffer());
     if (await missing(response)) return null;
     return this.fail(`send ${name}`, response);
@@ -67,6 +74,7 @@ export class Cloud {
     const response = await this.call('POST', `object/${BUCKET}/${name}`, data, {
       'content-type': 'application/octet-stream',
       'x-upsert': 'true',
+      'cache-control': 'max-age=0',
     });
     if (!response.ok) await this.fail(`save ${name}`, response);
   }
