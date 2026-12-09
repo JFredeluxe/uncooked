@@ -265,9 +265,9 @@ describe('upgrading to call history', () => {
     const db = new DatabaseSync(':memory:');
     migrate(db, { migrations: MIGRATIONS.filter((m) => m.version <= 9) });
     db.prepare(`INSERT INTO calls (id, kind, reason, at, status, created_at) VALUES ('old', '', 'lab', 1, 'missed', 1)`).run();
-    const result = migrate(db);
+    const result = migrate(db, { migrations: MIGRATIONS.filter((m) => m.version <= 10) });
     expect(result.applied).toEqual([expect.stringMatching(/^call history/)]);
-    expect(result.to).toBe(LATEST_VERSION);
+    expect(result.to).toBe(10);
     expect(LATEST_VERSION).toBeGreaterThanOrEqual(10);
     expect(db.prepare('SELECT outgoing, started_at, ended_at, note, summary FROM calls WHERE id = ?').get('old')).toEqual({
       outgoing: 0, started_at: null, ended_at: null, note: '', summary: '',
