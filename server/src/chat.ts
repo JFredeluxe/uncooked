@@ -8,7 +8,7 @@ import { systemPrompt } from './prompt.ts';
 import { chooseModel, DEFAULT_ROUTER, estimateTokens, FAILURE_LIMIT, FAILURE_WINDOW_MS, looksHard, type Picked, type RouterSettings } from './router.ts';
 import { ProviderError, streamCompletion, type ChatMessage, type ContentPart } from './provider.ts';
 import type { Store } from './store.ts';
-import { dateOf, wallIn } from './time.ts';
+import { dateOf, instantOf, wallIn } from './time.ts';
 import type { Proposals } from './proposals.ts';
 import { runTool, toolDefinitions } from './tools.ts';
 import type { Action, Message, Model } from './types.ts';
@@ -78,6 +78,25 @@ export class ChatEngine {
     if (classes.length === 0) return null;
     const zone = this.store.timeZone();
     return { classes: classes.map((c) => c.name).slice(0, 12), due: this.store.school.dueCount(dateOf(wallIn(Date.now(), zone))) };
+  }
+
+  /** Today and tomorrow from their calendar feeds, short enough to always send. */
+  private calendarInfo(): { lines: string[] } | null {
+    if (this.store.calendar.sources().length === 0) return null;
+    const zone = this.store.timeZone();
+    const start = instantOf({ ...wallIn(Date.now(), zone), hour: 0, minute: 0 }, zone);
+    const events = this.store.calendar.between(start, start + 2 * 86_400_000 - 1, 15);
+    const clock = (at: number) => {
+      const w = wallIn(at, zone);
+      return `${String(w.hour).padStart(2, '0')}:${String(w.minute).padStart(2, '0')}`;
+    };
+    return {
+      lines: events.map((e) => {
+        const day = dateOf(wallIn(Math.max(e.start, start), zone));
+        const when = e.allDay ? `${day}, all day` : `${day} ${clock(e.start)}${e.end ? `-${clock(e.end)}` : ''}`;
+        return `- ${when}: ${e.title}${e.location ? ` (${e.location})` : ''}`;
+      }),
+    };
   }
 
   private hasUnanswered(): boolean {
@@ -281,6 +300,7 @@ export class ChatEngine {
           space: this.store.currentSpace(),
           vault: this.vaultCount() > 0 ? { count: this.vaultCount() } : null,
           school: this.schoolInfo(),
+          calendar: this.calendarInfo(),
           voice: onCall ? { calledAbout } : undefined,
         }),
       },

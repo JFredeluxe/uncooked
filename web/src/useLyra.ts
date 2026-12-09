@@ -68,6 +68,7 @@ export function useLyra() {
   const [vaultRevision, setVaultRevision] = useState(0);
   const [schoolRevision, setSchoolRevision] = useState(0);
   const [callsRevision, setCallsRevision] = useState(0);
+  const [calendarRevision, setCalendarRevision] = useState(0);
   const [session, setSession] = useState(0);
   const queue = useRef(Promise.resolve());
 
@@ -91,6 +92,7 @@ export function useLyra() {
       if (event.type === 'automations') return setAutomationsRevision((n) => n + 1);
       if (event.type === 'vault') return setVaultRevision((n) => n + 1);
       if (event.type === 'school') return setSchoolRevision((n) => n + 1);
+      if (event.type === 'calendar') return setCalendarRevision((n) => n + 1);
       // The call history refetches when a call starts, ends or is removed.
       if (event.type === 'call' || event.type === 'calls') setCallsRevision((n) => n + 1);
       if (event.type === 'message' && event.message.clientId) {
@@ -244,7 +246,7 @@ export function useLyra() {
   const model = catalog?.groups.flatMap((g) => g.models).find((m) => m.key === catalog.selected) ?? null;
 
   return {
-    status, connected, catalog, model, pending, devicesRevision, automationsRevision, vaultRevision, schoolRevision, callsRevision,
+    status, connected, catalog, model, pending, devicesRevision, automationsRevision, vaultRevision, schoolRevision, callsRevision, calendarRevision,
     ...data,
     send, sendSpoken, discard, reload, loadCatalog,
     resend: enqueue,

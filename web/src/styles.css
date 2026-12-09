@@ -872,3 +872,9 @@ dialog.palette::backdrop { background: rgb(0 0 0 / 0.42); }
 .palette-side { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .palette-side kbd { font: inherit; font-size: 12px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); color: var(--muted); }
 .keys { font: inherit; font-size: 13px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--soft); color: var(--muted); white-space: nowrap; }
+
+/* Calendar feeds */
+.cal-event.over { opacity: 0.55; }
+.cal-error { color: var(--danger); }
+.cal-form { gap: 8px; }
+.cal-form input { flex: 1 1 140px; }

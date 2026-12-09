@@ -13,6 +13,7 @@ import { installer, isInstalled } from '../install.ts';
 import type { Call, Catalog, CookedSettings, Device, Keys, Memory, Route, Routines, Space, Spend } from '../types.ts';
 import { AutomationsManager } from './Automations.tsx';
 import { CallHistory } from './CallHistory.tsx';
+import { Connections } from './Calendar.tsx';
 import { SpacesManager } from './Spaces.tsx';
 import { VaultManager } from './Vault.tsx';
 import { BackupStatus, BudgetNotice, Usage } from './Usage.tsx';
@@ -788,6 +789,7 @@ interface Props {
   reloadCatalog: () => Promise<void>;
   devicesRevision: number;
   callsRevision: number;
+  calendarRevision: number;
   automationsRevision: number;
   vaultRevision: number;
   activeSpace: string | null;
@@ -802,7 +804,7 @@ interface Props {
 }
 
 export function You({
-  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, automationsRevision, vaultRevision, callsRevision, activeSpace, pushKey, upcomingCalls, memories, pendingMemories, autoMemory, cooked, spaces, routines,
+  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, automationsRevision, vaultRevision, callsRevision, calendarRevision, activeSpace, pushKey, upcomingCalls, memories, pendingMemories, autoMemory, cooked, spaces, routines,
 }: Props) {
   const toast = useToast();
   const clear = () =>
@@ -834,6 +836,10 @@ export function You({
             <section>
               <h2>Cooked Meter</h2>
               <CookedSettingsRows cooked={cooked} />
+            </section>
+            <section>
+              <h2>Connections</h2>
+              <Connections revision={calendarRevision} />
             </section>
             <section>
               <h2>What Lyra remembers</h2>

@@ -8,6 +8,7 @@ import { Memories } from './memory.ts';
 import { Automations } from './automations.ts';
 import { Library } from './library.ts';
 import { School } from './school.ts';
+import { Calendar } from './calendar.ts';
 import { Spaces, visibleIn, type Space } from './spaces.ts';
 import { migrate, type MigrationResult } from './migrations.ts';
 import { deadline, nextDue, wallIn } from './time.ts';
@@ -71,6 +72,7 @@ export class Store {
   readonly automations: Automations;
   readonly library: Library;
   readonly school: School;
+  readonly calendar: Calendar;
   private readonly vault: Vault;
 
   constructor(dataDir: string, vault: Vault) {
@@ -85,6 +87,7 @@ export class Store {
     this.automations = new Automations(this.db);
     this.library = new Library(this.db, path.join(dataDir, 'vault'), (fn) => this.transaction(fn));
     this.school = new School(this.db, (fn) => this.transaction(fn));
+    this.calendar = new Calendar(this.db, vault, (fn) => this.transaction(fn));
     this.memories.tidy();
     this.automations.tidy();
   }

@@ -26,6 +26,11 @@ import { ApplyScan, MAX_CARDS_AT_ONCE, SchoolService } from './school-service.ts
 import { GRADES } from './srs.ts';
 import { durationOf, summarizeCall, transcriptOf } from './call-history.ts';
 import { makeCompleter } from './study-gen.ts';
+import { CalendarError, SourceInput } from './calendar.ts';
+import { CalendarSync, type FeedFetcher } from './calendar-sync.ts';
+import { connectors } from './connectors.ts';
+import { fetchFeed } from './safe-fetch.ts';
+import { instantOf, wallIn } from './time.ts';
 import { PlanError, Proposals } from './proposals.ts';
 import { Backup, Cloud } from './cloud.ts';
 import type { Config } from './config.ts';
@@ -80,6 +85,8 @@ const Bodies = {
     tag: z.string().max(24).optional(),
     kind: z.enum(['pdf', 'docx', 'txt', 'md', 'image']).optional(),
   }),
+  calendarSource: SourceInput,
+  calendarName: z.object({ name: z.string().trim().min(1, 'Give it a name.').max(60) }),
   vaultUpload: z.object({
     name: z.string().trim().min(1).max(200),
     category: z.string().max(30).optional(),
@@ -251,7 +258,10 @@ function setSession(request: FastifyRequest, reply: FastifyReply, token: string)
   });
 }
 
-export async function buildApp(config: Config, overrides: { sendPush?: Send; ringMs?: number; pdfReader?: PdfReader | null } = {}) {
+export async function buildApp(
+  config: Config,
+  overrides: { sendPush?: Send; ringMs?: number; pdfReader?: PdfReader | null; fetchFeed?: FeedFetcher } = {},
+) {
   mkdirSync(config.dataDir, { recursive: true });
   if (config.supabase && !config.secretKey) {
     // A key kept on disk would vanish with the disk, taking the saved API keys with it.
@@ -281,6 +291,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   push.follow(calls);
   const reminders = new Reminders(store, hub, push, () => calls.touch());
   const automations = new AutomationEngine({ store, hub, push, changed: () => calls.touch() });
+  const calendar = new CalendarSync(store, overrides.fetchFeed ?? ((url) => fetchFeed(url)), () => hub.broadcast({ type: 'calendar' }));
   engine.onCallsChanged = () => {
     calls.tick();
     hub.broadcast({ type: 'calls', upcoming: calls.upcoming() });
@@ -702,7 +713,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     try {
       return fn();
     } catch (error) {
-      if (error instanceof SchoolError) throw new HttpError(error.status, error.message);
+      if (error instanceof SchoolError || error instanceof CalendarError) throw new HttpError(error.status, error.message);
       if (error instanceof SpaceError || error instanceof AutomationError) throw new HttpError(400, error.message);
       throw error;
     }
@@ -712,7 +723,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     try {
       return await fn();
     } catch (error) {
-      if (error instanceof SchoolError) throw new HttpError(error.status, error.message);
+      if (error instanceof SchoolError || error instanceof CalendarError) throw new HttpError(error.status, error.message);
       throw error;
     }
   };
@@ -1305,6 +1316,55 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     return automations.test(automation);
   });
 
+  // --- connections and calendar feeds ---
+
+  const calendarState = () => ({ connectors: connectors(config), calendars: store.calendar.sources() });
+
+  app.get('/api/connectors', async () => calendarState());
+
+  // What is on, today by default. The text of an event is someone else's writing: it is data to show, never instructions.
+  app.get<{ Querystring: { days?: string } }>('/api/calendar', async (request) => {
+    const days = Math.min(Math.max(Number(request.query.days) || 1, 1), 31);
+    const zone = store.timeZone();
+    const now = Date.now();
+    const start = instantOf({ ...wallIn(now, zone), hour: 0, minute: 0 }, zone);
+    return { events: store.calendar.between(start, start + days * 86_400_000 - 1), from: start, days, feeds: store.calendar.sources().length };
+  });
+
+  app.post('/api/calendar/sources', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const input = body(Bodies.calendarSource, request);
+    const source = await guardAsync(() => calendar.addLink(input.name, input.url));
+    return reply.status(201).send({ source });
+  });
+
+  app.post('/api/calendar/import', { bodyLimit: 2 * 1024 * 1024, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const data = request.body;
+    if (!Buffer.isBuffer(data)) throw new HttpError(415, 'Send the file as raw bytes.');
+    const { name } = query(Bodies.calendarName, request);
+    const source = guard(() => calendar.importFile(name, data.toString('utf8')));
+    return reply.status(201).send({ source });
+  });
+
+  app.post<{ Params: { id: string } }>(
+    '/api/calendar/sources/:id/sync',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (request) => ({ source: await guardAsync(() => calendar.sync(request.params.id)) }),
+  );
+
+  app.patch<{ Params: { id: string } }>('/api/calendar/sources/:id', async (request) => {
+    const { name } = body(Bodies.calendarName, request);
+    const source = store.calendar.rename(request.params.id, name);
+    if (!source) throw new HttpError(404, 'No such calendar.');
+    hub.broadcast({ type: 'calendar' });
+    return { source };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/calendar/sources/:id', async (request) => {
+    if (!store.calendar.remove(request.params.id)) throw new HttpError(404, 'No such calendar.');
+    hub.broadcast({ type: 'calendar' });
+    return { ok: true };
+  });
+
   app.setNotFoundHandler((request, reply) => {
     if (hasWeb && request.method === 'GET' && !request.url.startsWith('/api/')) return reply.sendFile('index.html');
     return reply.status(404).send({ error: 'Not found.' });
@@ -1313,8 +1373,10 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   calls.start();
   reminders.start();
   automations.start();
+  calendar.start();
 
   app.addHook('preClose', async () => {
+    calendar.stop();
     reminders.stop();
     automations.stop();
     push.stop();
@@ -1330,5 +1392,5 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     store.close();
   });
 
-  return { app, store, engine, models, calls, reminders, automations, backup, cloud, proposals };
+  return { app, store, engine, models, calls, reminders, automations, backup, cloud, proposals, calendar };
 }

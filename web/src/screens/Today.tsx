@@ -7,6 +7,7 @@ import { useNow } from '../hooks.ts';
 import { Icon, type IconName } from '../icons.tsx';
 import { focusLabel, focusProgress } from '../components/Focus.tsx';
 import { SpaceBar } from '../components/SpaceBar.tsx';
+import { TodayCalendar } from './Calendar.tsx';
 import { LyraMark, Pane, useToast } from '../components/ui.tsx';
 import { splitTexts } from '../texts.ts';
 import { SECTION_NAMES, todayPlan, upNext, type TodayPlan } from '../../../server/src/today.ts';
@@ -162,10 +163,11 @@ interface Props {
   waiting?: number;
   spaces: Space[];
   activeSpace: string | null;
+  calendarRevision?: number;
 }
 
 export function Today({
-  tasks, meter, messages, focus, hasKey, typing, asks, onLockIn, onShowFocus, onCall, onChat, onList, onKeys, waiting = 0, spaces, activeSpace,
+  tasks, meter, messages, focus, hasKey, typing, asks, onLockIn, onShowFocus, onCall, onChat, onList, onKeys, waiting = 0, spaces, activeSpace, calendarRevision = 0,
 }: Props) {
   const now = useNow(60_000); // things become overdue while the app sits open
   const plan = todayPlan(tasks, { now, timeZone: timeZone() });
@@ -260,6 +262,8 @@ export function Today({
           <button type="button" className="text-button more" onClick={onList}>{next5.more} more on your list</button>
         )}
       </section>
+
+      <TodayCalendar revision={calendarRevision} />
 
       <Week week={plan.week} onList={onList} />
 

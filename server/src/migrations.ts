@@ -360,6 +360,46 @@ export const MIGRATIONS: Migration[] = [
       db.exec('CREATE INDEX IF NOT EXISTS calls_status_at ON calls(status, at)');
     },
   },
+  {
+    version: 11,
+    name: 'calendar feeds: sources (links kept sealed) and the events read from them',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS calendar_sources (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          ciphertext BLOB,
+          iv BLOB,
+          tag BLOB,
+          host TEXT NOT NULL DEFAULT '',
+          digest TEXT NOT NULL DEFAULT '',
+          last_sync INTEGER,
+          last_error TEXT NOT NULL DEFAULT '',
+          event_count INTEGER NOT NULL DEFAULT 0,
+          skipped INTEGER NOT NULL DEFAULT 0,
+          partial INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS calendar_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source_id TEXT NOT NULL,
+          uid TEXT NOT NULL DEFAULT '',
+          title TEXT NOT NULL,
+          start INTEGER NOT NULL,
+          end INTEGER,
+          all_day INTEGER NOT NULL DEFAULT 0,
+          location TEXT NOT NULL DEFAULT '',
+          notes TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS calendar_events_start ON calendar_events(start);
+        CREATE INDEX IF NOT EXISTS calendar_events_source ON calendar_events(source_id);
+        CREATE TRIGGER IF NOT EXISTS calendar_source_gone AFTER DELETE ON calendar_sources BEGIN
+          DELETE FROM calendar_events WHERE source_id = old.id;
+        END;
+      `);
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS.at(-1)!.version;

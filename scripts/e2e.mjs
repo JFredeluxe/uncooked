@@ -471,6 +471,33 @@ try {
   await tab('You');
   step('opens the command palette, finds a page by a few letters, and switches screens from the keyboard');
 
+  // Calendar feeds: a file puts events on Today, a private address is refused, and removing it takes the events away.
+  const ymd = await p.evaluate(() => new Date().toLocaleDateString('en-CA').replaceAll('-', ''));
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:e2e-1', 'SUMMARY:Econ review session', `DTSTART;VALUE=DATE:${ymd}`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  await p.getByLabel('Calendar file').setInputFiles({ name: 'Fall Term.ics', mimeType: 'text/calendar', buffer: Buffer.from(ics) });
+  await p.getByText('From a file, 1 event').waitFor();
+  await p.getByLabel('Calendar name').fill('Home');
+  await p.getByLabel('Calendar link').fill('https://127.0.0.1/private.ics');
+  await p.locator('form.cal-form').getByRole('button', { name: 'Add' }).click();
+  await p.getByText(/private network/).waitFor();
+  // The browser logs the refused request itself. That one is expected, and only that one.
+  const refused = problems.findIndex((m) => /status of 400 \(Bad Request\)/.test(m));
+  assert.ok(refused >= 0, 'the browser logged the refused calendar link');
+  problems.splice(refused, 1);
+  await shot(p, '25d-connections');
+  await tab('Today');
+  await p.getByRole('heading', { name: 'On your calendar' }).waitFor();
+  await p.getByText('Econ review session').waitFor();
+  await shot(p, '25e-today-calendar');
+  await tab('You');
+  await p.getByRole('button', { name: 'Remove Fall Term' }).click();
+  await p.getByRole('button', { name: 'Remove?' }).click();
+  await p.getByText('From a file, 1 event').waitFor({ state: 'detached' });
+  await tab('Today');
+  await p.getByRole('heading', { name: 'On your calendar' }).waitFor({ state: 'detached' });
+  await tab('You');
+  step('adds a calendar from a file, shows it on Today, refuses a private address, and removes it');
+
   await tab('List');
   await addTask('Take out trash', 3, 'weekly');
   await p.locator('.repeats').filter({ hasText: 'Every week' }).waitFor();

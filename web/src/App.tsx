@@ -277,7 +277,7 @@ function Home({ lyra }: { lyra: Lyra }) {
     : tab === 'you' ? (
       <You
         tab={section} onTab={setYouTab} keys={lyra.keys} spend={lyra.spend} catalog={lyra.catalog}
-        reloadCatalog={lyra.loadCatalog} devicesRevision={lyra.devicesRevision} automationsRevision={lyra.automationsRevision} vaultRevision={lyra.vaultRevision} callsRevision={lyra.callsRevision} activeSpace={lyra.activeSpace} pushKey={lyra.pushKey}
+        reloadCatalog={lyra.loadCatalog} devicesRevision={lyra.devicesRevision} automationsRevision={lyra.automationsRevision} vaultRevision={lyra.vaultRevision} callsRevision={lyra.callsRevision} calendarRevision={lyra.calendarRevision} activeSpace={lyra.activeSpace} pushKey={lyra.pushKey}
         upcomingCalls={lyra.upcomingCalls} memories={lyra.memories} routines={lyra.routines}
         pendingMemories={lyra.pendingMemories} autoMemory={lyra.autoMemory} cooked={lyra.cooked} spaces={lyra.spaces}
       />
@@ -286,7 +286,7 @@ function Home({ lyra }: { lyra: Lyra }) {
         tasks={tasks} meter={meter} spaces={lyra.spaces} activeSpace={lyra.activeSpace} messages={lyra.messages} focus={focus} hasKey={hasKey} typing={lyra.busy} asks={asks}
         onLockIn={lockIn} onShowFocus={() => setShowFocus(true)} onCall={callLyra} onChat={openChat}
         onList={() => goTo('list')} onKeys={() => openYou('setup')}
-        waiting={lyra.proposals.filter((p) => p.status === 'proposed').length}
+        waiting={lyra.proposals.filter((p) => p.status === 'proposed').length} calendarRevision={lyra.calendarRevision}
       />
     );
 
