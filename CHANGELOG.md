@@ -16,8 +16,10 @@ New
   for Call, Lock in and Your list, and reminder notifications
 - **Backup:** download your data from Admin
 - A free public address in one double-click (`go-online-windows.bat`)
-- Run it with no computer of yours: one-click deploy on Render's free tier, with
+- Run it with no computer of yours: on Northflank or Render's free tier, with
   your data kept in Supabase
+- A server that is set up wrong now says why, in the browser and in the Android
+  app, instead of just not starting
 
 Changed
 

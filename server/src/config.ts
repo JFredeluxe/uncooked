@@ -26,14 +26,34 @@ export function loadEnvFile(): void {
   if (existsSync(file)) process.loadEnvFile(file);
 }
 
+// Values get pasted with quotes, spaces or the whole "NAME=value" line.
+const pasted = (value: string | undefined): string =>
+  (value ?? '').trim().replace(/^SUPABASE_[A-Z_]+=/, '').replace(/^["']+|["']+$/g, '').trim();
+
 function supabase(env: NodeJS.ProcessEnv): Config['supabase'] {
-  const url = env.SUPABASE_URL?.trim();
-  const key = env.SUPABASE_SECRET_KEY?.trim();
+  let url = pasted(env.SUPABASE_URL);
+  const key = pasted(env.SUPABASE_SECRET_KEY);
   if (!url && !key) return undefined;
   if (!url || !key) throw new Error('Set both SUPABASE_URL and SUPABASE_SECRET_KEY, or neither.');
-  // Only the origin matters, so a pasted ".../rest/v1/" still works.
-  return { url: new URL(url.includes('://') ? url : `https://${url}`).origin, key };
+  if (/^(sb_|eyJ)/.test(url) || /^https?:/.test(key)) {
+    throw new Error('SUPABASE_URL and SUPABASE_SECRET_KEY look swapped.');
+  }
+  // The dashboard address, or just the project id, say which project is meant.
+  const project = /supabase\.com\/dashboard\/project\/([a-z0-9]{20})/.exec(url)?.[1] ?? /^[a-z0-9]{20}$/.exec(url)?.[0];
+  if (project) url = `https://${project}.supabase.co`;
+  try {
+    // Only the origin matters, so a pasted ".../rest/v1/" still works.
+    return { url: new URL(url.includes('://') ? url : `https://${url}`).origin, key };
+  } catch {
+    throw new Error('SUPABASE_URL should look like https://abcd.supabase.co');
+  }
 }
+
+/** Northflank lists a service's own domain names here. */
+const northflankUrl = (env: NodeJS.ProcessEnv): string | undefined => {
+  const host = env.NF_HOSTS?.split(/[,\s]+/).find((name) => name.endsWith('.code.run'));
+  return host ? `https://${host}` : undefined;
+};
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
@@ -42,9 +62,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dataDir: path.resolve(env.DATA_DIR ?? path.join(here, '../../data')),
     webDir: path.resolve(env.WEB_DIR ?? path.join(here, '../../web/dist')),
     secretKey: env.SECRET_KEY || undefined,
-    trustProxy: env.TRUST_PROXY === '1',
-    // Render tells a service its own address.
-    publicUrl: (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL)?.replace(/\/$/, '') || undefined,
+    // Northflank always puts its own load balancer in front.
+    trustProxy: env.TRUST_PROXY === '1' || (env.TRUST_PROXY === undefined && env.NF_HOSTS !== undefined),
+    // Render and Northflank tell a service its own address.
+    publicUrl: (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || northflankUrl(env))?.replace(/\/$/, '') || undefined,
     supabase: supabase(env),
     backupMs: 5000,
     mistralBaseUrl: env.MISTRAL_BASE_URL ?? 'https://api.mistral.ai/v1',

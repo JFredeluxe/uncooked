@@ -240,7 +240,12 @@ export class Store {
     const row = this.db.prepare('SELECT ciphertext, iv, tag FROM api_keys WHERE route = ?').get(route) as
       | { ciphertext: Buffer; iv: Buffer; tag: Buffer }
       | undefined;
-    return row ? this.vault.open(row) : null;
+    if (!row) return null;
+    try {
+      return this.vault.open(row);
+    } catch {
+      return null; // locked with a different SECRET_KEY: ask for it again
+    }
   }
 
   deleteKey(route: Route): void {
@@ -251,7 +256,7 @@ export class Store {
     const rows = this.db.prepare('SELECT route, last4 FROM api_keys').all() as { route: Route; last4: string }[];
     const find = (route: Route) => {
       const row = rows.find((r) => r.route === route);
-      return row ? { last4: row.last4 } : null;
+      return row && this.getKey(route) !== null ? { last4: row.last4 } : null;
     };
     return { mistral: find('mistral'), openrouter: find('openrouter') };
   }

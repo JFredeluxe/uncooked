@@ -134,7 +134,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   const cloud = config.supabase ? new Cloud(config.supabase.url, config.supabase.key) : null;
   if (cloud && !config.secretKey) {
     // A key kept on disk would vanish with the disk, taking the saved API keys with it.
-    throw new Error('Set SECRET_KEY as well when using Supabase.');
+    throw new Error('Add SECRET_KEY: any long random text you make up. It locks your saved API keys.');
   }
   await cloud?.restore(config.dataDir);
   const store = new Store(config.dataDir, new Vault(config.dataDir, config.secretKey));

@@ -17,3 +17,19 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm test
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t uncooked .
+      - name: The container starts
+        run: |
+          docker run -d --name app -p 8787:8787 uncooked
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8787/api/health && break; sleep 1; done
+          curl -sf http://127.0.0.1:8787/api/health || { docker logs app; exit 1; }
+      - name: A cloud host that is not set up says what is missing
+        run: |
+          docker run -d --name unset -p 8788:8787 -e NF_HOSTS=example.code.run uncooked
+          for i in $(seq 1 30); do curl -s http://127.0.0.1:8788/api/health | grep SUPABASE_URL && exit 0; sleep 1; done
+          docker logs unset
+          exit 1

@@ -47,6 +47,7 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 import java.net.HttpURLConnection;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -187,7 +188,7 @@ public class MainActivity extends Activity {
                 Ui.row(this, 8));
 
         EditText address = new EditText(this);
-        address.setHint("https://uncooked-xxxx.onrender.com");
+        address.setHint("your-app.code.run");
         address.setSingleLine();
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);
@@ -223,6 +224,11 @@ public class MainActivity extends Activity {
             status.setText("That doesn't look like an address.");
             return;
         }
+        String wrong = wrongPlace(origin);
+        if (wrong != null) {
+            status.setText(wrong);
+            return;
+        }
         int hash = typed.indexOf("#pair=");
         String pair = hash < 0 ? "" : typed.substring(hash + 6).trim().replaceAll("[^A-Za-z0-9-]", "");
         button.setEnabled(false);
@@ -232,28 +238,59 @@ public class MainActivity extends Activity {
         long giveUp = SystemClock.elapsedRealtime() + (sleeper ? 120_000 : 0);
         new Thread(() -> {
             boolean found = false;
+            String why = "Can't reach Uncooked there. Check the address, and that the server is running.";
             do {
                 try {
                     HttpURLConnection check = Server.open(origin + "/api/health", "GET", null, sleeper ? 60_000 : 10_000);
                     Server.Reply reply = Server.read(check);
                     found = reply.status == 200 && reply.body.contains("\"ok\"");
+                    if (!found) why = explain(reply);
+                } catch (UnknownHostException e) {
+                    why = "No server has that address. Check the spelling.";
                 } catch (Exception ignored) {
                     // tried again while there is time, then reported below
                 }
                 if (!found && sleeper) SystemClock.sleep(3_000);
             } while (!found && SystemClock.elapsedRealtime() < giveUp);
             boolean ok = found;
+            String problem = why;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 button.setEnabled(true);
                 if (!ok) {
-                    status.setText("Can't reach Uncooked there. Check the server is running and this phone can see it.");
+                    status.setText(problem);
                     return;
                 }
                 Server.prefs(this).edit().putString("server", origin).apply();
                 showApp(pair.isEmpty() ? "/" : "/#pair=" + pair);
             });
         }).start();
+    }
+
+    /** Catches the easy mix-up of typing a dashboard's address instead of the app's. */
+    private static String wrongPlace(String origin) {
+        String host = Uri.parse(origin).getHost();
+        if (host == null) return null;
+        if (host.endsWith("supabase.co") || host.endsWith("supabase.com")) {
+            return "That's your Supabase address. It goes into your server's settings, not here. "
+                    + "Type your app's own address (on Northflank it ends in .code.run).";
+        }
+        if (host.equals("northflank.com") || host.equals("app.northflank.com")
+                || host.equals("dashboard.render.com") || host.equals("github.com")) {
+            return "That's a website's own page. Type your app's address (on Northflank it ends in .code.run).";
+        }
+        return null;
+    }
+
+    private static String explain(Server.Reply reply) {
+        try {
+            String problem = new JSONObject(reply.body).optString("problem");
+            if (!problem.isEmpty()) return "Your server says: " + problem;
+        } catch (Exception ignored) {
+            // not JSON, so not a message from Uncooked
+        }
+        if (reply.status == 200) return "That's a website, but not your Uncooked server.";
+        return "That address answered with error " + reply.status + ". Is the deploy finished?";
     }
 
     private void showCover(View view) {

@@ -88,34 +88,53 @@ one of the options below.
 
 ## Run it in the cloud (no computer of yours)
 
-Render (free) runs Lyra. Supabase (free) keeps your data.
+A free host runs Lyra. Supabase (free) keeps your data.
+
+You need two things from [Supabase](https://supabase.com/dashboard): the
+**Project URL** and a **secret key** (`sb_secret_…`, under Project Settings → API
+Keys). Never paste the secret key anywhere but your host's settings.
+
+### Northflank (stays awake)
+
+1. Sign up at [northflank.com](https://northflank.com) with GitHub and let it
+   access this repository. It may ask for a card to verify you; the Sandbox plan
+   is free.
+2. Create a project, then **Create new → Service → Combined**.
+3. Repository: this one, branch `main`. Build type: **Dockerfile**.
+4. Environment: add these **runtime variables** (the ENV editor takes them as is):
+
+   ```
+   SUPABASE_URL=https://your-project.supabase.co
+   SUPABASE_SECRET_KEY=your sb_secret_ key
+   SECRET_KEY=a long random sentence that you make up
+   ```
+
+5. Networking: port `8787`, HTTP, publicly exposed (it is picked up by itself).
+6. Pick the free plan and create the service.
+7. When it is running, open the `https://….code.run` address at the top of the
+   page. If something is set up wrong, the page says what.
+8. Find the setup code in the service's **Logs**, enter it in the app, then add
+   your Mistral or OpenRouter key under **Admin**.
+
+### Render (no card, but it sleeps)
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/JFredeluxe/uncooked)
 
-1. In [Supabase](https://supabase.com/dashboard), open your project and copy the
-   **Project URL** and a **secret key** (`sb_secret_…`, under Project Settings →
-   API Keys).
-2. Press the button, sign in to Render with GitHub, and paste those two into
-   `SUPABASE_URL` and `SUPABASE_SECRET_KEY`. No card needed. Never put the secret
-   key anywhere else.
-3. When the deploy finishes, open the service's **Logs** and find the setup code.
-4. Open the `https://….onrender.com` address (or type it into the Android app),
-   enter the code, then add your Mistral or OpenRouter key under **Admin**.
+Paste the two Supabase values when asked. It sleeps after 15 minutes without
+visitors and takes about a minute to wake; reminders can't fire while it sleeps,
+so keep calls turned on in the Android app.
 
-How it behaves:
+### Either way
 
+- Run **one** server per Supabase project. Two would overwrite each other.
 - Data is copied to a private `uncooked` storage bucket a few seconds after it
-  changes, and brought back when the server starts. API keys are encrypted with
-  the `SECRET_KEY` that Render made; chats and photos are protected by the bucket
-  being private. If you delete the Render service, keep a note of that value or
-  you will need to enter your API keys again.
-- It sleeps after 15 minutes without visitors and takes about a minute to wake.
-  Reminders and calls can't fire while it sleeps, so turn on calls in the Android
-  app: it checks in often enough to keep it awake.
-- Locked out (for example after reinstalling the app)? Restart the service in
-  Render. Every start prints a new setup code in the Logs.
-- Supabase pauses free projects after a week without activity. If the server
-  won't start, check that the project is running.
+  changes, and brought back at startup. API keys are encrypted with `SECRET_KEY`;
+  chats and photos are protected by the bucket being private. Change
+  `SECRET_KEY` and you will be asked for your API keys again.
+- Locked out (for example after reinstalling the app)? Restart the service. Every
+  start prints a new setup code in the logs.
+- Supabase pauses free projects after a week without activity. If Lyra won't
+  start, check that the project is running.
 
 ## Option A: a free public address from your computer
 
