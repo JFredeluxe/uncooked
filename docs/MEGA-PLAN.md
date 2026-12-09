@@ -1,0 +1,108 @@
+# Mega update: audit and checklist
+
+Work happens on the `mega` branch. Nothing here goes to `main` (which Northflank
+deploys) until the owner says so.
+
+Baseline on `main` at 2.0.0 (commit 1f8252a): typecheck clean, 99 server tests
+pass, browser test (24 steps) passes, Android emulator test passes.
+
+## What already exists (audit)
+
+| Area | Today | Gap against the brief |
+| --- | --- | --- |
+| Schema | `CREATE IF NOT EXISTS` plus a list of `ALTER ADD COLUMN`s | No versions, no pre-upgrade copy, no way to test an upgrade |
+| Backup | Gzipped SQLite copy in a private Supabase bucket, restored at boot, restore refuses to overwrite on failure | Not encrypted, no integrity check before swapping in, no restore test of a corrupt or tampered copy |
+| Encryption | API keys sealed with AES-256-GCM from `SECRET_KEY` | Chat, memories and files are plain on the live disk |
+| Pairing | Codes expire in 10 minutes, single use, hashed, rate limited to 10 a minute per address | No global failure lockout |
+| Devices | Token per device, hashed, removable, sockets dropped on removal | Fine |
+| WebSocket | Same checks as HTTP (origin and device token), 4 KB message limit | Needs a test that proves it |
+| Rate limits | Pairing only | Nothing on chat, uploads, voice |
+| Validation | zod on every body, image sniffing, 8 MB image and 4 image limits | Fine, extend to new routes |
+| Idempotency | Messages carry a `clientId` | Tasks do not |
+| Duplicates | The agent's `add_task` refuses an identical open task | Not on the plain API, automations or imports |
+| Spend | Monthly cap blocks chat and calls, running total only | No per-request record, no warning before the cap, no breakdown by model |
+| Memory | 100 plain sentences, forget with 30 day undo | No kinds, categories, sources, expiry, search, conflicts, edit |
+| Context | Last 40 messages, every open task (40), every memory | Sends everything. No relevance step |
+| Agent tools | Ten small, undoable tools. No delete tool, on purpose | No plan or approval step for risky actions, no verification record |
+| Model choice | Manual, with a default fallback list | No automatic mode, no availability tracking |
+| Calls | Scheduler tick, answered, declined, missed, daily rundown, focus | No history screen, transcripts, summaries or quiet hours |
+| Offline | Reconnects on `online` | Nothing is kept for offline reading or queued sends |
+| Android | WebView shell, native ringing, shortcuts, share target | No biometric lock, widget, Quick Settings tile, offline cache |
+
+Search is covered: the SQLite that ships with Node 22 has FTS5 (3.54), so the
+Vault and context engine need no new service.
+
+## Decisions
+
+1. **Migrations:** `schema_migrations` table plus ordered steps. Step 1 is the
+   current 2.0 schema. A copy of the database is made before any pending step runs.
+2. **Backups are sealed:** AES-256-GCM, key derived from `SECRET_KEY` with its own
+   salt. An old unsealed backup is still readable. Restore goes to a scratch file,
+   gets an `integrity_check`, and only then replaces the live file.
+3. **No field-level encryption of chat or Vault text on the live disk.** Full-text
+   search has to read it. It is protected where it leaves the machine (sealed
+   backups) and by the host's disk. API keys and connector tokens stay sealed in
+   the database.
+4. **No vector database.** Retrieval is FTS5 with BM25, plus recency and
+   metadata filters. Semantic search stays an optional later add-on.
+5. **Actions that matter are proposals.** The agent can propose; the owner
+   approves; the server runs it and checks the result before it says "done".
+6. **Untrusted text is fenced.** Documents, calendar text and pasted material are
+   wrapped as data, and anything the agent proposes while that text is in context
+   needs approval.
+7. **Feature flags** in settings. External connectors, automations that notify or
+   call, and automatic model routing are off until the owner turns them on.
+8. **New dependencies are kept to what cannot reasonably be written here:** a PDF
+   text reader only. DOCX is a zip of XML and is read with `node:zlib`.
+
+## Checklist
+
+### Phase 1: foundation, security, reliability
+- [x] Versioned migrations, with an upgrade test from a real 2.0 database
+- [x] Sealed backups, integrity-checked restore, tests for tampering and a wrong key
+- [x] Usage ledger (every model, voice and tool request) and spend safeguards
+- [x] Rate limits by device on chat, uploads and voice
+- [x] Pairing failure lockout (pauses pairing for 5 min after 20 wrong guesses; real codes are kept, so you are only ever delayed)
+- [x] Task idempotency key and shared duplicate guard
+- [x] Untrusted-content fencing
+- [x] WebSocket authentication test
+- [x] Android signing plan documented (owner creates the key)
+
+### Phase 2: intelligence
+- [ ] Memory 2.0: kinds, categories, timestamps, provenance, expiry, conflicts, edit, search, auto-memory control
+- [ ] Context engine with a size budget
+- [ ] Action proposals: plan, approve, run, verify, undo, cancel
+- [ ] Model router (manual stays default), availability tracking, cap-aware
+
+### Phase 3: spaces, dashboard, automations
+- [ ] Spaces (create, rename, reorder, archive, delete, templates, instructions, cross-space access)
+- [ ] Automation engine (triggers, conditions, actions, history, quiet hours, time zones, restart safe)
+- [ ] Cooked Meter 2.0 (explained, configurable, can be turned off)
+- [ ] Today dashboard upgrade, usage dashboard
+
+### Phase 4: school and Vault
+- [ ] Vault: upload, parse (PDF, DOCX, TXT, Markdown, images), search, tags, duplicates, citations, limits
+- [ ] School: classes, assignments, exams, weighted grades, syllabus deadlines with sources
+- [ ] Study guides, flashcards, spaced repetition, quizzes, progress
+
+### Phase 5: voice and Android
+- [ ] Call history, optional transcripts and summaries, quiet hours
+- [ ] Android: biometric lock, update check, widget, Quick Settings tile, haptics, offline cache
+
+### Phase 6: connectors, polish
+- [ ] Connector framework: ICS works, Google and GitHub stay disabled and labeled until the owner supplies credentials
+- [ ] Command palette and keyboard shortcuts
+- [ ] Design pass, light and dark, reduced motion, keyboard use
+
+### Release
+- [ ] README, changelog, environment variables, rollback steps
+- [ ] One version number everywhere
+- [ ] CI green on the branch (checks, Docker, Android emulator)
+- [ ] Final report
+
+## Needs the owner, so it stays off or documented
+- A permanent Android signing key (owner creates and keeps it)
+- Google OAuth client credentials (Calendar, Gmail, Drive, Tasks) and any provider review
+- A GitHub token or OAuth app for the GitHub connector
+- Testing calls, notifications, biometrics and widgets on a real phone
+- Trying real Mistral and OpenRouter responses (tests use a fake provider)

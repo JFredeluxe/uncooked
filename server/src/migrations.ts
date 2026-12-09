@@ -1,0 +1,187 @@
+// Numbered, one-way upgrades for the database.
+//
+// Rules for adding one:
+// - Only add. Never drop, rename or tighten a column, so an older version of the
+//   server can still open a database that a newer one has upgraded (rollback).
+// - Each step runs in a transaction together with the note that it happened, so a
+//   step either fully lands or leaves the database exactly as it was.
+import { readdirSync, rmSync } from 'node:fs';
+import path from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+
+export interface Migration {
+  version: number;
+  name: string;
+  up: (db: DatabaseSync) => void;
+}
+
+export interface MigrationResult {
+  from: number;
+  to: number;
+  applied: string[];
+  /** Where the copy made just before upgrading was saved, if there was data to copy. */
+  copy: string | null;
+}
+
+export function addColumn(db: DatabaseSync, table: string, column: string, definition: string): void {
+  const present = db.prepare('SELECT 1 FROM pragma_table_info(?) WHERE name = ?').get(table, column);
+  if (!present) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+
+/** Everything 1.0 and 2.0 had, written so it is also safe on a database that already has it. */
+const TABLES_2_0 = `
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL, last_seen INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pair_codes (code_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS api_keys (
+  route TEXT PRIMARY KEY, ciphertext BLOB NOT NULL, iv BLOB NOT NULL, tag BLOB NOT NULL,
+  last4 TEXT NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS messages (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, role TEXT NOT NULL,
+  text TEXT NOT NULL, images TEXT NOT NULL DEFAULT '[]', actions TEXT NOT NULL DEFAULT '[]',
+  model TEXT, status TEXT NOT NULL, error TEXT, client_id TEXT UNIQUE, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, mime TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', due TEXT,
+  done INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS spend (month TEXT PRIMARY KEY, usd REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS calls (
+  id TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS push_targets (
+  device_id TEXT PRIMARY KEY, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memories (
+  id TEXT PRIMARY KEY, text TEXT NOT NULL, created_at INTEGER NOT NULL, forgotten_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS nudges (id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL);
+`;
+
+const COLUMNS_2_0: [table: string, column: string, definition: string][] = [
+  ['tasks', 'repeat', "TEXT NOT NULL DEFAULT ''"],
+  ['tasks', 'repeat_day', 'INTEGER'],
+  ['tasks', 'spawned_from', 'TEXT'],
+  ['tasks', 'reminded', 'TEXT'],
+  ['tasks', 'done_at', 'INTEGER'],
+  ['calls', 'kind', "TEXT NOT NULL DEFAULT ''"],
+];
+
+export const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: 'the tables Uncooked 2.0 had',
+    up(db) {
+      db.exec(TABLES_2_0);
+      for (const [table, column, definition] of COLUMNS_2_0) addColumn(db, table, column, definition);
+    },
+  },
+  {
+    version: 2,
+    name: 'usage ledger and where a task came from',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS usage (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          at INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          route TEXT NOT NULL DEFAULT '',
+          model TEXT NOT NULL DEFAULT '',
+          input_tokens INTEGER NOT NULL DEFAULT 0,
+          output_tokens INTEGER NOT NULL DEFAULT 0,
+          usd REAL NOT NULL DEFAULT 0,
+          ms INTEGER NOT NULL DEFAULT 0,
+          ok INTEGER NOT NULL DEFAULT 1,
+          estimated INTEGER NOT NULL DEFAULT 0,
+          source TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
+      `);
+      addColumn(db, 'tasks', 'client_id', 'TEXT');
+      addColumn(db, 'tasks', 'source', "TEXT NOT NULL DEFAULT 'user'");
+      addColumn(db, 'tasks', 'source_ref', 'TEXT');
+      db.exec('CREATE UNIQUE INDEX IF NOT EXISTS tasks_client_id ON tasks(client_id) WHERE client_id IS NOT NULL');
+    },
+  },
+];
+
+export const LATEST_VERSION = MIGRATIONS.at(-1)!.version;
+
+export function schemaVersion(db: DatabaseSync): number {
+  const table = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'`).get();
+  if (!table) return 0;
+  const row = db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get() as { version: number | null };
+  return row.version ?? 0;
+}
+
+const hasData = (db: DatabaseSync): boolean =>
+  Boolean(
+    db
+      .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != 'schema_migrations' LIMIT 1`)
+      .get(),
+  );
+
+const KEEP_COPIES = 3;
+
+/** Saves the database as it is now, next to itself, and forgets the oldest copies. */
+function copyBeforeUpgrade(db: DatabaseSync, file: string, target: number): string {
+  const copy = `${file}.before-v${target}`;
+  rmSync(copy, { force: true });
+  db.prepare('VACUUM INTO ?').run(copy);
+  const dir = path.dirname(file);
+  const stem = `${path.basename(file)}.before-v`;
+  const copies = readdirSync(dir)
+    .filter((name) => name.startsWith(stem))
+    .map((name) => ({ name, version: Number(name.slice(stem.length)) }))
+    .filter((c) => Number.isInteger(c.version))
+    .sort((a, b) => b.version - a.version);
+  for (const old of copies.slice(KEEP_COPIES)) rmSync(path.join(dir, old.name), { force: true });
+  return copy;
+}
+
+export function migrate(
+  db: DatabaseSync,
+  options: { file?: string; migrations?: Migration[]; now?: number } = {},
+): MigrationResult {
+  const migrations = options.migrations ?? MIGRATIONS;
+  const latest = migrations.at(-1)?.version ?? 0;
+  db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL)');
+  const from = schemaVersion(db);
+  if (from > latest) {
+    throw new Error(
+      `This data was saved by a newer Uncooked (database version ${from}; this one understands up to ${latest}). ` +
+        'Update the app, or restore a backup from before the upgrade.',
+    );
+  }
+  const pending = migrations.filter((m) => m.version > from).sort((a, b) => a.version - b.version);
+  if (pending.length === 0) return { from, to: from, applied: [], copy: null };
+
+  // Pass `file` for a real database, so the copy can be saved next to it.
+  const copy = options.file && hasData(db) ? copyBeforeUpgrade(db, options.file, latest) : null;
+  const applied: string[] = [];
+  for (const step of pending) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      step.up(db);
+      db.prepare('INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)').run(
+        step.version, step.name, options.now ?? Date.now(),
+      );
+      db.exec('COMMIT');
+      applied.push(step.name);
+    } catch (error) {
+      db.exec('ROLLBACK');
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Upgrading the database failed at step ${step.version} (${step.name}): ${reason}. ` +
+          `Nothing from that step was kept.${copy ? ` A copy from before the upgrade is at ${copy}.` : ''}`,
+        { cause: error },
+      );
+    }
+  }
+  return { from, to: latest, applied, copy };
+}
