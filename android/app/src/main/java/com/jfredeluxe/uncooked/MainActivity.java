@@ -58,6 +58,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private View cover;
     private boolean loaded;
+    private boolean resumed;
     private PermissionRequest micRequest;
     private ValueCallback<Uri[]> fileCallback;
     private Uri cameraUri;
@@ -210,11 +211,13 @@ public class MainActivity extends Activity {
         if (cover != null) root.removeView(cover);
         cover = view;
         root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        onScreen = false; // the page cannot ring from behind this
     }
 
     private void hideCover() {
         if (cover != null) root.removeView(cover);
         cover = null;
+        onScreen = resumed;
     }
 
     private void showUnreachable() {
@@ -343,6 +346,8 @@ public class MainActivity extends Activity {
                     values.put(MediaStore.Images.Media.DISPLAY_NAME, "uncooked-" + System.currentTimeMillis() + ".jpg");
                     values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
                     cameraUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                }
+                if (cameraUri != null) {
                     intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE)
                             .putExtra(MediaStore.EXTRA_OUTPUT, cameraUri)
                             .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
@@ -514,7 +519,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        onScreen = true;
+        resumed = true;
+        onScreen = cover == null;
         if (web != null) web.onResume();
         CallService.poke(this);
         notifyPage();
@@ -523,6 +529,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
         onScreen = false;
         CookieManager.getInstance().flush();
         // If a call is still ringing when the app is put away, the phone takes over.

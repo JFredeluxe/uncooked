@@ -41,8 +41,14 @@ public class IncomingCallActivity extends Activity {
 
         LinearLayout screen = Ui.column(this);
         screen.setBackground(Ui.backdrop());
-        screen.setFitsSystemWindows(true);
-        screen.setPadding(Ui.dp(this, 24), Ui.dp(this, 72), Ui.dp(this, 24), Ui.dp(this, 56));
+        int side = Ui.dp(this, 24);
+        screen.setPadding(side, Ui.dp(this, 72), side, Ui.dp(this, 56));
+        screen.setOnApplyWindowInsetsListener((view, insets) -> {
+            // Stay clear of the camera cutout and the navigation bar.
+            view.setPadding(side, Ui.dp(this, 48) + insets.getSystemWindowInsetTop(),
+                    side, Ui.dp(this, 32) + insets.getSystemWindowInsetBottom());
+            return insets;
+        });
         screen.addView(Ui.text(this, "Lyra", 40, Ui.TEXT));
         screen.addView(Ui.text(this, "is calling you", 17, Ui.MUTED));
         screen.addView(Ui.orb(this), sized(220, 220, 40));

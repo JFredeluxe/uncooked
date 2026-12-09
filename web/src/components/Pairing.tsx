@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { android } from '../android.ts';
 import { api, errorText } from '../api.ts';
 import { guessDeviceName } from '../format.ts';
 import { VERSION_LABEL } from '../version.ts';
@@ -60,6 +61,9 @@ export function Pairing({ linkCode, onPaired }: { linkCode: string; onPaired: ()
           Get a code from Admin on a device that is already paired. Setting up for the first time? Your server prints
           one when it starts.
         </p>
+        {android && (
+          <button type="button" className="pill" onClick={() => android!.changeServer()}>Change server</button>
+        )}
         <p className="muted small">{VERSION_LABEL}</p>
       </form>
     </main>

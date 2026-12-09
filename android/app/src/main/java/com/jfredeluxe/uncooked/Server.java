@@ -41,6 +41,8 @@ final class Server {
         String host = uri.getHost();
         if (host == null || host.isEmpty() || uri.getUserInfo() != null) return null;
         int port = uri.getPort();
+        // Browsers leave the usual port off an origin, so do the same.
+        if (port == (scheme.equals("https") ? 443 : 80)) port = -1;
         return scheme + "://" + host.toLowerCase(Locale.ROOT) + (port == -1 ? "" : ":" + port);
     }
 

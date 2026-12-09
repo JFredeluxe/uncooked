@@ -8,7 +8,7 @@ android {
 
     defaultConfig {
         applicationId = 'com.jfredeluxe.uncooked'
-        minSdk = 26
+        minSdk = 27
         targetSdk = 36
         versionCode = 1
         versionName = '0.1.0-alpha'

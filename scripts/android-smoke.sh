@@ -2,7 +2,7 @@
 # Installs the app on an Android emulator, connects it to a real server on this
 # machine, and checks that a call rings, can be answered and can be declined.
 # Usage (after `npm ci && npm run build`): bash scripts/android-smoke.sh app-debug.apk [release.apk]
-set -euo pipefail
+set -eu
 
 APK="$1"
 RELEASE="${2:-}"

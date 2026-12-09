@@ -223,6 +223,9 @@ export function App() {
         <p className="muted" role="status">
           {lyra.status === 'offline' ? "Can't reach your server. Trying again…" : 'Waking Lyra up…'}
         </p>
+        {android && lyra.status === 'offline' && (
+          <button type="button" className="pill" onClick={() => android!.changeServer()}>Change server</button>
+        )}
       </main>
     );
   }
