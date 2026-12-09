@@ -1,4 +1,4 @@
-# Uncooked 2.0
+# Uncooked 2.1
 
 Your own assistant, **Lyra**, in a texting-style app. One private server, synced
 across your devices, no accounts. Runs on your own Mistral and/or OpenRouter keys.
@@ -25,6 +25,16 @@ across your devices, no accounts. Runs on your own Mistral and/or OpenRouter key
 - **Memory:** "remember I have class Tuesdays". See and delete it under **You → Lyra**
 - Voice notes: tap the mic by the message box
 - Backup: **You → Devices** downloads your data (API keys are left out)
+- **Spaces** (School, Work, Home), **automations**, and a **Today** screen with what is next and the week ahead
+- **Memory** you can search, edit and expire, and an optional **plan and approve** step before Lyra does anything bigger than adding a task
+- **Vault** for your files (DOCX, text, Markdown, images), searchable, with answers that say which file they came from
+- **School:** classes, deadlines, weighted grades and "what do I need on the final". **Study:** flashcards, spaced repetition and quizzes made only from your own files
+- **Call history**, with a summary only when you ask, and **quiet hours**
+- **Calendar** from an `.ics` file or link, shown on Today
+- **Command palette** (`Ctrl/⌘ K`) and shortcuts on computers; the app opens offline with what it last saw
+- Auto model pick (off until you turn it on), a spending breakdown by model, and a cap with a warning before it
+
+What changed, release by release: [CHANGELOG.md](CHANGELOG.md).
 
 ## Calls
 
@@ -48,7 +58,7 @@ Android 8.1 or newer. It talks to your own server, so that has to be running and
 reachable from the phone.
 
 1. On the phone, download the newest build:
-   [Uncooked-2.0.0-apk.zip](https://nightly.link/JFredeluxe/uncooked/workflows/android/main/Uncooked-2.0.0-apk.zip)
+   [Uncooked-2.1.0-apk.zip](https://nightly.link/JFredeluxe/uncooked/workflows/android/main/Uncooked-2.1.0-apk.zip)
    (via [nightly.link](https://nightly.link), a third-party service, so no GitHub
    sign-in). Or sign in to GitHub and take it from **Actions → Android**, under
    **Artifacts**.
@@ -60,18 +70,38 @@ reachable from the phone.
 The app also adds **Send to Lyra** to the share menu (it fills the message box
 and waits for you to press send), and shortcuts when you long-press its icon.
 
+New in 2.1 (built and checked on an emulator, **not yet tried on a real phone**):
+
+- **App lock:** **You → Devices → This phone**. After the app has been away for
+  about two minutes it asks for your phone's PIN, pattern or fingerprint. While it is
+  on, the app is hidden from screenshots and the recent apps list. Answering a call
+  from the lock screen still works without it, and the app locks again as soon as you
+  leave it.
+- **Update check:** tap **Check** in the same place. It asks GitHub for this project's
+  newest release and, if there is one, **Get it** opens its page in your browser. It
+  never downloads or installs anything, and asks nothing until you tap. Until you
+  publish a release on GitHub it will say none has been published.
+- A **Call Lyra** tile for the quick settings panel (edit the panel and drag it in) and
+  a home screen **widget** with Call, Lock in and Your list.
+
 Each build is signed with its own throwaway key, so remove the old app before
 installing a newer one. The app keeps a quiet "waiting for calls" notification;
 that is what lets it ring while closed without any outside push service. Some
 phones still stop background apps, so check its battery setting if calls go
 missing.
 
-## Not built yet
+## Not built yet, or waiting on you
 
 - A permanent signing key for the Android app, so updates install over it
-- Calendar, email or bank connections. She can't send, cancel or pay anything
-- PDF or other file attachments
-- Fingerprint lock for key changes
+  ([how](docs/ANDROID-SIGNING.md)). You make it; it never goes in the repo
+- Reading text inside **PDFs** in the Vault. It needs one small open-source package
+  (`unpdf`) added to the project. PDFs are kept and found by name and tag until then
+- Google Calendar, Gmail and GitHub connections. They are listed but off; they need
+  credentials from you. Calendar files and links work. A repeat rule the calendar
+  reader does not understand shows the event once and says so
+- Email or bank connections. She can't send, cancel or pay anything
+- A widget that shows your tasks (the widget today is three buttons)
+- iPhone
 
 ## Try it on your computer
 
@@ -207,6 +237,11 @@ Locked out of every device? On the server run `npm run pair`
 The app shows "M" and "OR" badges next to models. To use the official logos, see
 `web/public/logos/README.txt`.
 
+## Settings, updating and rolling back
+
+Every setting (environment variable), how a release goes out, and how to go back
+if one goes wrong: [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ## Your data
 
 Everything lives in the `data/` folder (Docker: the `data` volume): chats, photos,
@@ -226,6 +261,7 @@ npm run dev:server   # API on :8787
 npm run dev:web      # app with hot reload
 npm run typecheck
 npm test             # server tests against a fake provider
+bash scripts/android-checks.sh   # the plain-Java parts of the Android app
 ```
 
 Browser test of the whole app (Node 22.18+):

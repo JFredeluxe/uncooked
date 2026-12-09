@@ -86,17 +86,18 @@ Vault and context engine need no new service.
 - [x] Study guides, flashcards, spaced repetition, adaptive quizzes, exam plans, session summaries, progress without streaks; study material only from Vault files, and every card or point must quote them or it is thrown away; Lyra can quiz by chat or call (server/src/srs.ts, study-gen.ts)
 
 ### Phase 5: voice and Android
-- [ ] Call history, optional transcripts and summaries, quiet hours
-- [ ] Android: biometric lock, update check, widget, Quick Settings tile, haptics, offline cache
+- [x] Call history, optional transcripts and summaries (only when asked, fenced as untrusted), quiet hours (server/src/call-history.ts, calls.ts)
+- [x] Android: app lock (the phone's screen lock, with a grace period and a hidden-from-screenshots window), update check (manual, notify-only), widget (three buttons), Quick Settings tile, haptics, offline cache. All built; compile and emulator-registration checked in CI, **not tried on a real phone**. Biometric prompts are the phone's own screen-lock prompt, so they follow whatever the phone offers
+- [x] Offline: the web app keeps a trimmed, version-stamped copy of the last state and opens with it read-only when the server cannot be reached
 
 ### Phase 6: connectors, polish
-- [ ] Connector framework: ICS works, Google and GitHub stay disabled and labeled until the owner supplies credentials
-- [ ] Command palette and keyboard shortcuts
-- [ ] Design pass, light and dark, reduced motion, keyboard use
+- [x] Connector framework: ICS works (file and link, private addresses refused), Google and GitHub stay disabled and labeled until the owner supplies credentials (server/src/connectors.ts, calendar*.ts)
+- [x] Command palette and keyboard shortcuts (server/src/palette.ts ranking, web/src/components/Palette.tsx)
+- [x] Design pass: light and dark, reduced motion and keyboard reach checked in the browser run (screenshots 29 and 30), every control Tab reaches shows a focus ring
 
 ### Release
-- [ ] README, changelog, environment variables, rollback steps
-- [ ] One version number everywhere
+- [x] README, changelog, environment variables, rollback steps (docs/DEPLOY.md)
+- [x] One version number everywhere: 2.1.0, set by scripts/set-version.mjs and enforced by server/test/version.test.ts
 - [ ] CI green on the branch (checks, Docker, Android emulator)
 - [ ] Final report
 

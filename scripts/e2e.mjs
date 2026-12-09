@@ -1,7 +1,7 @@
 // Drives the built app in a real browser against a fake Mistral/OpenRouter.
 // Needs Playwright and a Chromium: node scripts/e2e.mjs (after `npm run build`).
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -15,6 +15,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shots = path.resolve(process.env.SHOTS_DIR ?? path.join(root, 'data/screenshots'));
 mkdirSync(shots, { recursive: true });
+// The short version the app shows, such as 2.1, read from the same file the build uses.
+const appVersion = /VERSION_LABEL = '([^']+)'/.exec(readFileSync(path.join(root, 'web/src/version.ts'), 'utf8'))[1];
 
 const provider = await startFakeProvider({
   chunkDelay: 5,
@@ -125,7 +127,7 @@ try {
 
   await p.goto(`${base}/#pair=${code}`);
   await p.getByRole('button', { name: 'Pair device' }).waitFor();
-  await p.getByText('2.0', { exact: false }).first().waitFor();
+  await p.getByText(appVersion, { exact: true }).first().waitFor();
   await shot(p, '01-pairing');
   await p.getByRole('button', { name: 'Pair device' }).click();
   await p.getByRole('heading', { name: 'Wake Lyra up' }).waitFor();
@@ -816,7 +818,7 @@ try {
       checkUpdate() {
         fake.calls.push('check');
         setTimeout(() => {
-          fake.update = JSON.stringify({ current: '2.0.0', latest: 'v2.1.0', newer: true, url: 'https://github.com/JFredeluxe/uncooked/releases/tag/v2.1.0', note: '', checkedAt: Date.now() });
+          fake.update = JSON.stringify({ current: '2.1.0', latest: 'v2.2.0', newer: true, url: 'https://github.com/JFredeluxe/uncooked/releases/tag/v2.2.0', note: '', checkedAt: Date.now() });
           window.dispatchEvent(new Event('uncooked:update'));
         }, 80);
       },
@@ -833,7 +835,7 @@ try {
   await droid.waitForFunction(() => document.querySelector('[aria-label="App lock"]')?.getAttribute('aria-checked') === 'true');
   await droid.getByText(/^App version/).first().waitFor();
   await droid.getByRole('button', { name: 'Check', exact: true }).click();
-  await droid.getByText('2.1.0 is out. You install it yourself.').waitFor();
+  await droid.getByText('2.2.0 is out. You install it yourself.').waitFor();
   await shot(droid, '28-android-rows');
   await droid.getByRole('button', { name: 'Get it' }).click();
   await lockSwitch.click();
@@ -920,6 +922,37 @@ try {
   const duringOffline = problems.splice(quietBefore).filter((m) => !/ERR_INTERNET_DISCONNECTED|Failed to fetch|Failed to load resource|Push API in incognito/.test(m));
   assert.deepEqual(duringOffline, [], 'nothing unexpected happened while offline');
   step('opens offline with the last copy, says so, and catches up when the server is back');
+
+  // Design pass: light mode, reduced motion and getting around with only the keyboard.
+  await p.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await tab('Today');
+  await p.getByRole('button', { name: 'Call Lyra' }).waitFor();
+  await shot(p, '29-light-today');
+  await tab('You');
+  await shot(p, '30-light-you');
+  await tab('Today');
+  const endless = await p.evaluate(() => document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations === Infinity).length);
+  assert.equal(endless, 0, 'nothing loops forever when the device asks for less motion');
+  await p.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  const reached = new Map();
+  for (let i = 0; i < 60; i++) {
+    await p.keyboard.press('Tab');
+    const now = await p.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) return null;
+      const style = getComputedStyle(el);
+      const ring = (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0) || style.boxShadow !== 'none';
+      const own = el.getAttribute('aria-label') || el.textContent?.trim().slice(0, 30) || el.tagName;
+      return { own, ring, box: el.getBoundingClientRect().height > 0 };
+    });
+    if (now) reached.set(now.own, now);
+  }
+  const noRing = [...reached.values()].filter((item) => !item.ring).map((item) => item.own);
+  assert.ok(reached.size >= 6, `Tab reaches the controls on Today (reached ${reached.size})`);
+  assert.deepEqual(noRing, [], 'everything the keyboard reaches shows where it is');
+  await p.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  await p.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
+  step('works in light mode, with reduced motion, and from the keyboard alone');
 
   // The 500 from the fake provider, the removed device's 401s, and Chromium refusing
   // push subscriptions in a test profile are expected.
