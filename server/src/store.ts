@@ -7,6 +7,7 @@ import { hashToken, newPairCode, newToken, normalizeCode, type Vault } from './c
 import { Memories } from './memory.ts';
 import { Automations } from './automations.ts';
 import { Library } from './library.ts';
+import { School } from './school.ts';
 import { Spaces, visibleIn, type Space } from './spaces.ts';
 import { migrate, type MigrationResult } from './migrations.ts';
 import { deadline, nextDue, wallIn } from './time.ts';
@@ -63,6 +64,7 @@ export class Store {
   readonly spaces: Spaces;
   readonly automations: Automations;
   readonly library: Library;
+  readonly school: School;
   private readonly vault: Vault;
 
   constructor(dataDir: string, vault: Vault) {
@@ -76,6 +78,7 @@ export class Store {
     this.spaces = new Spaces(this.db);
     this.automations = new Automations(this.db);
     this.library = new Library(this.db, path.join(dataDir, 'vault'), (fn) => this.transaction(fn));
+    this.school = new School(this.db, (fn) => this.transaction(fn));
     this.memories.tidy();
     this.automations.tidy();
   }
@@ -92,7 +95,8 @@ export class Store {
     this.db.close();
   }
 
-  private transaction<T>(work: () => T): T {
+  /** Everything inside succeeds or nothing does. Not nestable: never call it from inside work passed to it. */
+  transaction<T>(work: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const result = work();

@@ -8,6 +8,7 @@ import { systemPrompt } from './prompt.ts';
 import { chooseModel, DEFAULT_ROUTER, estimateTokens, FAILURE_LIMIT, FAILURE_WINDOW_MS, looksHard, type Picked, type RouterSettings } from './router.ts';
 import { ProviderError, streamCompletion, type ChatMessage, type ContentPart } from './provider.ts';
 import type { Store } from './store.ts';
+import { dateOf, wallIn } from './time.ts';
 import type { Proposals } from './proposals.ts';
 import { runTool, toolDefinitions } from './tools.ts';
 import type { Action, Message, Model } from './types.ts';
@@ -69,6 +70,14 @@ export class ChatEngine {
   /** How many Vault documents are in view in the space they are in. */
   private vaultCount(): number {
     return this.store.library.list().filter((d) => this.store.inScope(d.spaceId)).length;
+  }
+
+  /** Their classes and how many flashcards are due, or null when they have no classes. */
+  private schoolInfo(): { classes: string[]; due: number } | null {
+    const classes = this.store.school.classes();
+    if (classes.length === 0) return null;
+    const zone = this.store.timeZone();
+    return { classes: classes.map((c) => c.name).slice(0, 12), due: this.store.school.dueCount(dateOf(wallIn(Date.now(), zone))) };
   }
 
   private hasUnanswered(): boolean {
@@ -149,7 +158,7 @@ export class ChatEngine {
           completion = await streamCompletion({
             route: model.route, baseUrl, apiKey, model: model.id, messages,
             tools: model.tools && round < MAX_TOOL_ROUNDS
-              ? toolDefinitions({ autoMemory: this.store.getSetting('autoMemory', 'on'), vault: this.vaultCount() > 0 })
+              ? toolDefinitions({ autoMemory: this.store.getSetting('autoMemory', 'on'), vault: this.vaultCount() > 0, school: this.store.school.classes().length > 0 })
               : undefined,
             signal: abort.signal,
             onText: (delta) => {
@@ -191,6 +200,7 @@ export class ChatEngine {
             push(true);
           }
           if (call.function.name.endsWith('_call') || call.function.name === 'lock_in') this.onCallsChanged();
+          if (call.function.name === 'grade_card') this.hub.broadcast({ type: 'school' });
           messages.push({
             role: 'tool',
             tool_call_id: call.id,
@@ -270,6 +280,7 @@ export class ChatEngine {
           routines: this.store.routines(),
           space: this.store.currentSpace(),
           vault: this.vaultCount() > 0 ? { count: this.vaultCount() } : null,
+          school: this.schoolInfo(),
           voice: onCall ? { calledAbout } : undefined,
         }),
       },

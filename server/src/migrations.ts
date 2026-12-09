@@ -262,6 +262,90 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 9,
+    name: 'school: classes, graded items, flashcards with spaced repetition, study guides and sessions',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS school_classes (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          teacher TEXT NOT NULL DEFAULT '',
+          term TEXT NOT NULL DEFAULT '',
+          grading TEXT NOT NULL DEFAULT '[]',
+          notes TEXT NOT NULL DEFAULT '',
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS school_items (
+          id TEXT PRIMARY KEY,
+          class_id TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          title TEXT NOT NULL,
+          due TEXT,
+          category TEXT NOT NULL DEFAULT '',
+          earned REAL,
+          possible REAL,
+          task_id TEXT,
+          source_ref TEXT,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS school_items_class ON school_items(class_id, due);
+        CREATE TRIGGER IF NOT EXISTS school_items_task_gone AFTER DELETE ON tasks BEGIN
+          UPDATE school_items SET task_id = NULL WHERE task_id = old.id;
+        END;
+        CREATE TABLE IF NOT EXISTS school_docs (
+          class_id TEXT NOT NULL,
+          doc_id TEXT NOT NULL,
+          PRIMARY KEY (class_id, doc_id)
+        );
+        CREATE TABLE IF NOT EXISTS school_cards (
+          id TEXT PRIMARY KEY,
+          class_id TEXT NOT NULL,
+          front TEXT NOT NULL,
+          back TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT '',
+          quote TEXT NOT NULL DEFAULT '',
+          doc_id TEXT,
+          ease REAL NOT NULL DEFAULT 2.5,
+          interval INTEGER NOT NULL DEFAULT 0,
+          reps INTEGER NOT NULL DEFAULT 0,
+          lapses INTEGER NOT NULL DEFAULT 0,
+          due TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS school_cards_class ON school_cards(class_id, due);
+        CREATE TRIGGER IF NOT EXISTS school_docs_doc_gone AFTER DELETE ON vault_docs BEGIN
+          DELETE FROM school_docs WHERE doc_id = old.id;
+          UPDATE school_cards SET doc_id = NULL WHERE doc_id = old.id;
+        END;
+        CREATE TABLE IF NOT EXISTS school_guides (
+          id TEXT PRIMARY KEY,
+          class_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL,
+          sources TEXT NOT NULL DEFAULT '[]',
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS school_sessions (
+          id TEXT PRIMARY KEY,
+          class_id TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          started_at INTEGER NOT NULL,
+          ended_at INTEGER,
+          summary TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS school_reviews (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          at INTEGER NOT NULL,
+          class_id TEXT NOT NULL,
+          card_id TEXT NOT NULL,
+          grade TEXT NOT NULL,
+          session_id TEXT
+        );
+        CREATE INDEX IF NOT EXISTS school_reviews_at ON school_reviews(class_id, at);
+      `);
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS.at(-1)!.version;

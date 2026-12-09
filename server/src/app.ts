@@ -21,6 +21,10 @@ import { loadPdfReader } from './library-pdf.ts';
 import type { PdfReader } from './library-extract.ts';
 import { MEMORY_KINDS } from './memory.ts';
 import { MAX_INSTRUCTIONS, MAX_NAME, SPACE_TEMPLATES, SpaceError } from './spaces.ts';
+import { ClassInput, ClassPatch, ItemInput, ItemPatch, SchoolError } from './school.ts';
+import { ApplyScan, MAX_CARDS_AT_ONCE, SchoolService } from './school-service.ts';
+import { GRADES } from './srs.ts';
+import { makeCompleter } from './study-gen.ts';
 import { PlanError, Proposals } from './proposals.ts';
 import { Backup, Cloud } from './cloud.ts';
 import type { Config } from './config.ts';
@@ -81,6 +85,30 @@ const Bodies = {
     tags: z.string().max(300).optional(),
     space: z.string().max(64).optional(),
   }),
+  schoolClass: ClassInput,
+  schoolClassPatch: ClassPatch,
+  schoolItem: ItemInput.omit({ classId: true }).extend({ classId: z.string().min(1).max(64) }),
+  schoolItemPatch: ItemPatch,
+  schoolDocs: z.object({ docIds: z.array(z.string().max(64)).max(100) }),
+  schoolScan: z.object({ docId: z.string().min(1).max(64) }),
+  schoolApply: ApplyScan,
+  schoolNeed: z.object({
+    target: z.coerce.number().min(0).max(100),
+    category: z.string().trim().min(1).max(40),
+    possible: z.coerce.number().positive().max(100_000),
+  }),
+  schoolCard: z.object({ front: z.string().trim().min(1).max(300), back: z.string().trim().min(1).max(600) }),
+  schoolCardPatch: z.object({ front: z.string().trim().min(1).max(300).optional(), back: z.string().trim().min(1).max(600).optional() }),
+  schoolMake: z.object({
+    docIds: z.array(z.string().max(64)).max(20).optional(),
+    topic: z.string().trim().max(120).optional(),
+    count: z.number().int().min(1).max(MAX_CARDS_AT_ONCE).optional(),
+  }),
+  schoolReview: z.object({ grade: z.enum(GRADES as unknown as [string, ...string[]]), sessionId: z.string().max(64).nullish() }),
+  schoolSession: z.object({ kind: z.enum(['review', 'quiz', 'tutor']).default('review') }),
+  schoolQuiz: z.object({ count: z.coerce.number().int().min(1).max(30).default(8) }),
+  schoolPlan: z.object({ classId: z.string().max(64).optional(), minutes: z.coerce.number().int().min(10).max(120).optional() }),
+  schoolPlanApply: z.object({ itemId: z.string().min(1).max(64), minutes: z.number().int().min(10).max(120).optional() }),
   automation: AutomationInput,
   automationPatch: AutomationPatch,
   quiet: QuietSchema,
@@ -623,7 +651,17 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     try {
       return fn();
     } catch (error) {
+      if (error instanceof SchoolError) throw new HttpError(error.status, error.message);
       if (error instanceof SpaceError || error instanceof AutomationError) throw new HttpError(400, error.message);
+      throw error;
+    }
+  };
+
+  const guardAsync = async <T>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (error) {
+      if (error instanceof SchoolError) throw new HttpError(error.status, error.message);
       throw error;
     }
   };
@@ -1016,6 +1054,162 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     if (!(await store.library.remove(request.params.id))) throw new HttpError(404, 'No such document.');
     announceVault();
     return { ok: true };
+  });
+
+  // --- school ---
+
+  const school = new SchoolService(store, () => makeCompleter({ store, models, config }, 'school'));
+  const announceSchool = () => hub.broadcast({ type: 'school' });
+  const classDetail = (id: string) => {
+    const c = store.school.getClass(id);
+    if (!c) throw new HttpError(404, 'That class does not exist.');
+    const items = school.items();
+    return {
+      class: school.classView(c, items),
+      items: items.filter((i) => i.classId === id),
+      guides: store.school.guides(id),
+      sessions: store.school.sessions(id),
+      cards: store.school.cards({ classId: id }).slice(0, 500),
+    };
+  };
+  const generating = { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } };
+
+  app.get('/api/school', async () => school.state());
+
+  app.post('/api/school/classes', async (request, reply) => {
+    const created = guard(() => store.school.createClass(body(Bodies.schoolClass, request)));
+    announceSchool();
+    return reply.status(201).send({ class: created });
+  });
+
+  app.get<{ Params: { id: string } }>('/api/school/classes/:id', async (request) => guard(() => classDetail(request.params.id)));
+
+  app.patch<{ Params: { id: string } }>('/api/school/classes/:id', async (request) => {
+    const updated = guard(() => store.school.updateClass(request.params.id, body(Bodies.schoolClassPatch, request)));
+    announceSchool();
+    return { class: updated };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/school/classes/:id', async (request) => {
+    if (!store.school.removeClass(request.params.id)) throw new HttpError(404, 'That class does not exist.');
+    announceSchool();
+    return { ok: true };
+  });
+
+  app.put<{ Params: { id: string } }>('/api/school/classes/:id/docs', async (request) => {
+    const updated = guard(() => store.school.setDocs(request.params.id, body(Bodies.schoolDocs, request).docIds));
+    announceSchool();
+    return { class: updated };
+  });
+
+  app.post('/api/school/items', async (request, reply) => {
+    const item = guard(() => school.addItem(body(Bodies.schoolItem, request)));
+    announceSchool();
+    if (item.taskId) announceTasks();
+    return reply.status(201).send({ item });
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/school/items/:id', async (request) => {
+    const item = guard(() => school.updateItem(request.params.id, body(Bodies.schoolItemPatch, request)));
+    announceSchool();
+    announceTasks();
+    return { item };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/school/items/:id', async (request) => {
+    if (!guard(() => school.removeItem(request.params.id))) throw new HttpError(404, 'No such item.');
+    announceSchool();
+    announceTasks();
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/school/classes/:id/scan', async (request) =>
+    guard(() => school.scan(request.params.id, body(Bodies.schoolScan, request).docId)),
+  );
+
+  app.post<{ Params: { id: string } }>('/api/school/classes/:id/scan/apply', async (request, reply) => {
+    const result = guard(() => school.applyScan(request.params.id, body(Bodies.schoolApply, request)));
+    announceSchool();
+    if (result.added.length) announceTasks();
+    return reply.status(201).send(result);
+  });
+
+  app.get<{ Params: { id: string } }>('/api/school/classes/:id/need', async (request) => {
+    const q = query(Bodies.schoolNeed, request);
+    return guard(() => school.need(request.params.id, q.target, { category: q.category, possible: q.possible }));
+  });
+
+  app.post<{ Params: { id: string } }>('/api/school/classes/:id/cards', async (request, reply) => {
+    const { front, back } = body(Bodies.schoolCard, request);
+    const result = guard(() => store.school.addCards(request.params.id, [{ front, back }], school.today()));
+    if (result.added.length === 0) throw new HttpError(409, 'That class already has a card with that front.');
+    announceSchool();
+    return reply.status(201).send({ card: result.added[0] });
+  });
+
+  app.post<{ Params: { id: string } }>('/api/school/classes/:id/cards/generate', generating, async (request, reply) => {
+    const result = await guardAsync(() => school.makeCards(request.params.id, body(Bodies.schoolMake, request)));
+    announceSchool();
+    return reply.status(201).send(result);
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/school/cards/:id', async (request) => {
+    const card = guard(() => store.school.updateCard(request.params.id, body(Bodies.schoolCardPatch, request)));
+    announceSchool();
+    return { card };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/school/cards/:id', async (request) => {
+    if (!store.school.removeCard(request.params.id)) throw new HttpError(404, 'No such card.');
+    announceSchool();
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/school/classes/:id/guides/generate', generating, async (request, reply) => {
+    const result = await guardAsync(() => school.makeGuide(request.params.id, body(Bodies.schoolMake, request)));
+    announceSchool();
+    return reply.status(201).send(result);
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/school/guides/:id', async (request) => {
+    if (!store.school.removeGuide(request.params.id)) throw new HttpError(404, 'No such guide.');
+    announceSchool();
+    return { ok: true };
+  });
+
+  app.get<{ Params: { id: string } }>('/api/school/classes/:id/quiz', async (request) => {
+    if (!store.school.getClass(request.params.id)) throw new HttpError(404, 'That class does not exist.');
+    return school.quiz(request.params.id, query(Bodies.schoolQuiz, request).count);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/school/cards/:id/review', async (request) => {
+    const { grade, sessionId } = body(Bodies.schoolReview, request);
+    const card = guard(() => store.school.reviewCard(request.params.id, grade as (typeof GRADES)[number], school.today(), { sessionId }));
+    announceSchool();
+    return { card };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/school/classes/:id/sessions', async (request, reply) => {
+    const session = guard(() => store.school.startSession(request.params.id, body(Bodies.schoolSession, request).kind));
+    return reply.status(201).send({ session });
+  });
+
+  app.post<{ Params: { id: string } }>('/api/school/sessions/:id/finish', async (request) => {
+    const session = guard(() => store.school.finishSession(request.params.id));
+    announceSchool();
+    return { session };
+  });
+
+  app.get('/api/school/plan', async (request) => {
+    const q = query(Bodies.schoolPlan, request);
+    return { plans: school.plan(q) };
+  });
+
+  app.post('/api/school/plan/apply', async (request) => {
+    const input = body(Bodies.schoolPlanApply, request);
+    const result = guard(() => school.applyPlan(input.itemId, input.minutes));
+    if (result.added) announceTasks();
+    return result;
   });
 
   // --- automations ---
