@@ -23,6 +23,14 @@ const provider = await startFakeProvider({
       return "two things coming up:\n\n- **Econ quiz**, tomorrow at 10\n- **Bio lab report**, Friday at 11:59 PM\n\nwant a study block for tonight?";
     }
     if (/^yo/.test(text)) return "hey! what's on your plate this week?";
+    // School Mode asks for flashcards. One quote is real and one is made up, which has to be thrown away.
+    if (/flashcards for the class/.test(text)) {
+      return JSON.stringify({ cards: [
+        { front: 'How is the final grade split?', back: 'Homework 30%, Midterm 30%, Final exam 40%.', quote: 'Homework 30%, Midterm 30%, Final exam 40%', source: 1 },
+        { front: 'What do ribosomes do?', back: 'They build proteins.', quote: 'Ribosomes build proteins from amino acids', source: 1 },
+        { front: 'Who won in 1066?', back: 'William.', quote: 'The Battle of Hastings was fought in 1066', source: 1 },
+      ] });
+    }
     return null;
   },
 });
@@ -555,6 +563,128 @@ try {
   await p.getByRole('button', { name: /^Bio notes\.txt/ }).waitFor({ state: 'detached' });
   await tab('List'); // where the next checks expect to start
   step('adds a file to the Vault, searches inside it, and deletes it');
+
+  // School: a class, its syllabus, the dates found in it, grades, flashcards and practising.
+  await tab('You');
+  await section('Vault');
+  await p.locator('#vault-files').setInputFiles({
+    name: 'Bio syllabus.txt', mimeType: 'text/plain',
+    buffer: Buffer.from([
+      'Intro to Biology', 'Grading', 'Homework 30%, Midterm 30%, Final exam 40%.', 'Schedule',
+      'Oct 19, 2035: Midterm exam', 'Nov 2, 2035: Lab report due', 'Dec 14, 2035: Final exam',
+      'Ribosomes build proteins from amino acids.',
+    ].join('\n')),
+  });
+  await p.getByText('Added Bio syllabus.txt').waitFor();
+  await tab('School');
+  await p.getByText('No classes yet.', { exact: false }).waitFor();
+  await p.getByRole('button', { name: 'Add class', exact: true }).click();
+  const addClass = p.getByRole('form', { name: 'Add a class' });
+  await addClass.getByLabel('Class name').fill('Intro Biology');
+  await addClass.getByLabel('Teacher').fill('Dr. Okafor');
+  await addClass.getByRole('button', { name: 'Add class' }).click();
+  await p.getByRole('heading', { name: 'Intro Biology' }).waitFor();
+  await section('Files');
+  // The box follows the server, so it ticks a moment after the tap.
+  const use = p.getByLabel('Use Bio syllabus.txt for this class');
+  await use.click();
+  await waitFor(() => use.isChecked(), 'the file to be attached');
+  await section('Work');
+  await p.getByRole('button', { name: 'Find dates in my syllabus' }).click();
+  const found = p.getByRole('list', { name: 'Dates found' });
+  await found.getByLabel('Name for Midterm exam').waitFor();
+  assert.equal(await found.getByRole('checkbox').count(), 3);
+  assert.equal(await found.getByRole('checkbox', { checked: true }).count(), 3);
+  await p.getByText('Nothing is added until you say so.').waitFor();
+  await shot(p, '26i-school-scan');
+  // Looking added nothing.
+  assert.equal(await p.getByRole('list', { name: 'Coming up' }).getByRole('button', { name: /^Midterm exam/ }).count(), 0);
+  await found.getByRole('checkbox').nth(1).uncheck(); // not the lab report
+  await p.getByRole('button', { name: 'Add 2 to my list' }).click();
+  await p.getByText('Added 2').waitFor();
+  const coming = p.getByRole('list', { name: 'Coming up' });
+  await coming.getByRole('button', { name: /^Midterm exam/ }).waitFor();
+  await coming.getByRole('button', { name: /^Final exam/ }).waitFor();
+  assert.equal(await coming.getByText('Lab report').count(), 0);
+  await shot(p, '26j-school-work');
+
+  // An exam 10 days out, added by hand.
+  const soon = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+  await p.getByLabel('Name of the new item').fill('Unit test');
+  await p.getByLabel('Kind of the new item').selectOption('exam');
+  await p.getByLabel('Due date of the new item').fill(soon);
+  await p.getByRole('form', { name: 'Add an assignment or exam' }).getByRole('button', { name: 'Add' }).click();
+  await coming.getByRole('button', { name: /^Unit test/ }).waitFor();
+
+  // Grades: a score in, the weighted grade, and what is needed on the final.
+  await section('Grades');
+  const score = p.getByRole('list', { name: 'Scores' }).getByRole('listitem').filter({ hasText: 'Midterm exam' });
+  await score.getByLabel('Score for Midterm exam').fill('72');
+  await score.getByLabel('Points possible for Midterm exam').fill('100');
+  await score.getByRole('button', { name: 'Save' }).click();
+  await p.getByLabel('Current grade: 72%').waitFor();
+  await p.getByLabel('Target percent').fill('90');
+  await p.getByLabel('Part of the grade to work out').selectOption('Final exam');
+  await p.getByRole('button', { name: 'Work it out' }).click();
+  await p.getByText("isn't reachable from here", { exact: false }).waitFor();
+  await shot(p, '26k-school-grades');
+
+  // Study: flashcards made from the file. The made-up one is thrown away and said so.
+  await section('Study');
+  await p.getByRole('button', { name: 'Make flashcards' }).click();
+  await p.getByText('Added 2 cards', { exact: false }).waitFor();
+  await p.getByText('1 left out because they couldn', { exact: false }).waitFor();
+  const cards = p.getByRole('list', { name: 'Your cards' });
+  await cards.getByText('How is the final grade split?').waitFor();
+  assert.equal(await cards.getByText('Who won in 1066?').count(), 0);
+  await cards.getByText('From Bio syllabus.txt').first().waitFor();
+  await p.getByLabel('2 cards due').waitFor();
+  await p.getByRole('list', { name: 'Study plans' }).getByRole('button', { name: /Unit test/ }).click();
+  await p.getByText('Light look over Unit test', { exact: false }).waitFor();
+  await p.getByRole('button', { name: 'Add these to my list' }).click();
+  await p.getByText(/Added \d+ to your list/).waitFor();
+  await shot(p, '26l-school-study');
+
+  // Practising one card at a time, and missing one brings it round again.
+  await p.getByRole('button', { name: 'Start practising' }).click();
+  await p.getByText('Card 1 of 2').waitFor();
+  await p.getByRole('button', { name: 'Show answer' }).click();
+  await shot(p, '26m-school-review');
+  await p.getByRole('group', { name: 'How did that go?' }).getByRole('button', { name: /^Good/ }).click();
+  await p.getByText('Card 2 of 2').waitFor();
+  await p.getByRole('button', { name: 'Show answer' }).click();
+  await p.getByRole('group', { name: 'How did that go?' }).getByRole('button', { name: /^Again/ }).click();
+  await p.getByText('Card 3 of 3').waitFor(); // the missed one, once more
+  await p.getByRole('button', { name: 'Show answer' }).click();
+  await p.getByRole('group', { name: 'How did that go?' }).getByRole('button', { name: /^Good/ }).click();
+  await p.getByRole('status').filter({ hasText: 'felt solid' }).waitFor();
+  assert.equal(await p.getByText(/streak|behind|overdue/i).count(), 0);
+  await p.getByRole('button', { name: 'Done', exact: true }).click();
+  await p.getByRole('list', { name: 'Recent sessions' }).getByText('felt solid', { exact: false }).waitFor();
+
+  // The dated items are ordinary tasks too.
+  await tab('List');
+  await p.getByText('Intro Biology: Midterm exam').waitFor();
+  await tab('School');
+  await p.getByRole('button', { name: 'Back to classes' }).waitFor();
+  await p.getByRole('button', { name: 'Back to classes' }).click();
+  await p.getByRole('button', { name: 'Open Intro Biology' }).waitFor();
+  await shot(p, '26n-school-classes');
+
+  // Tidy up: the class, its tasks and the file, so later steps start clean.
+  await p.getByRole('button', { name: 'Open Intro Biology' }).click();
+  await section('Files');
+  await p.getByRole('button', { name: 'Delete Intro Biology' }).click();
+  await p.getByRole('button', { name: 'Tap again to delete the class' }).click();
+  await p.getByText('No classes yet.', { exact: false }).waitFor();
+  await p.evaluate(async () => {
+    const { tasks } = await (await fetch('/api/state')).json();
+    for (const t of tasks.filter((x) => x.title.startsWith('Intro Biology') || x.sourceRef?.startsWith('Study plan'))) await fetch(`/api/tasks/${t.id}`, { method: 'DELETE' });
+    const { docs } = await (await fetch('/api/vault')).json();
+    for (const d of docs.filter((x) => x.name === 'Bio syllabus.txt')) await fetch(`/api/vault/${d.id}`, { method: 'DELETE' });
+  });
+  await tab('List'); // where the next checks expect to start
+  step('reads a syllabus, tracks grades, makes grounded flashcards, practises, and plans for an exam');
 
   await toChat();
   await p.getByRole('button', { name: 'Record a voice note' }).click();

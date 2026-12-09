@@ -18,6 +18,7 @@ import { Icon } from './icons.tsx';
 import { useLaunch } from './launch.ts';
 import { Chat } from './screens/Chat.tsx';
 import { List } from './screens/List.tsx';
+import { School } from './screens/School.tsx';
 import { Today, type Ask } from './screens/Today.tsx';
 import { You, type YouTab } from './screens/You.tsx';
 import type { Call } from './types.ts';
@@ -25,7 +26,7 @@ import { useLyra, type Lyra } from './useLyra.ts';
 
 let linkCode = takeLinkCode();
 
-type Tab = 'today' | 'list' | 'you';
+type Tab = 'today' | 'list' | 'school' | 'you';
 
 /** A modal <dialog>, so a call covers any sheet that happens to be open. */
 function CallLayer({ onDismiss, children }: { onDismiss: () => void; children: ReactNode }) {
@@ -78,6 +79,7 @@ function Home({ lyra }: { lyra: Lyra }) {
   const wide = useMedia('(min-width: 860px)');
   const [tab, setTab] = useState<Tab>('today');
   const [youTab, setYouTab] = useState<YouTab | null>(null);
+  const [schoolClass, setSchoolClass] = useState<string | null>(null);
   const [chatting, setChatting] = useState(() => startScreen() === 'chat' || Boolean(history.state?.chat));
   const [sheet, setSheet] = useState<'lock' | 'model' | null>(null);
   const [photo, setPhoto] = useState<string | null>(null);
@@ -152,6 +154,11 @@ function Home({ lyra }: { lyra: Lyra }) {
       closeChat();
       return true;
     }
+    // Inside a class, back goes to the list of classes first.
+    if (tab === 'school' && schoolClass) {
+      setSchoolClass(null);
+      return true;
+    }
     if (tab !== 'today') {
       setTab('today');
       return true;
@@ -198,6 +205,7 @@ function Home({ lyra }: { lyra: Lyra }) {
   const section = youTab ?? (hasKey ? 'lyra' : 'setup');
   const screen =
     tab === 'list' ? <List tasks={tasks} spaces={lyra.spaces} active={lyra.activeSpace} />
+    : tab === 'school' ? <School revision={lyra.schoolRevision} tasks={tasks} vaultRevision={lyra.vaultRevision} openId={schoolClass} onOpen={setSchoolClass} />
     : tab === 'you' ? (
       <You
         tab={section} onTab={setYouTab} keys={lyra.keys} spend={lyra.spend} catalog={lyra.catalog}
@@ -226,6 +234,7 @@ function Home({ lyra }: { lyra: Lyra }) {
         </span>
       ),
     },
+    { value: 'school', label: 'School', icon: <Icon name="book" size={24} /> },
     { value: 'you', label: 'You', icon: <Icon name="person" size={24} /> },
   ];
   const bar = (

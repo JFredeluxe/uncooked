@@ -73,6 +73,7 @@ export type ServerEvent =
   | { type: 'devices' }
   | { type: 'automations' }
   | { type: 'vault' }
+  | { type: 'school' }
   | { type: 'call'; call: Call; upcoming: Call[] }
   | { type: 'calls'; upcoming: Call[] }
   | { type: 'memories'; memories: Memory[]; pending?: Memory[] }

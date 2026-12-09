@@ -82,8 +82,8 @@ Vault and context engine need no new service.
 
 ### Phase 4: school and Vault
 - [x] Vault: upload, parse (DOCX, TXT, Markdown; images kept and found by name/tag; PDF reading is built but needs the `unpdf` package, see below), search, tags, categories, duplicates, previews, citations, delete, storage limits (server/src/library*.ts)
-- [ ] School: classes, assignments, exams, weighted grades, syllabus deadlines with sources
-- [ ] Study guides, flashcards, spaced repetition, quizzes, progress
+- [x] School: classes, assignments and exams (dated ones are also tasks), weighted grades and "what do I need", syllabus scan for deadlines and grading weights with the source line and page, review before anything is added (server/src/school*.ts, grades.ts, syllabus.ts)
+- [x] Study guides, flashcards, spaced repetition, adaptive quizzes, exam plans, session summaries, progress without streaks; study material only from Vault files, and every card or point must quote them or it is thrown away; Lyra can quiz by chat or call (server/src/srs.ts, study-gen.ts)
 
 ### Phase 5: voice and Android
 - [ ] Call history, optional transcripts and summaries, quiet hours
