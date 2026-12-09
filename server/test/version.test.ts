@@ -9,7 +9,7 @@ const read = (file: string) => readFileSync(path.join(root, file), 'utf8');
 const json = (file: string) => JSON.parse(read(file)) as { version: string; packages?: Record<string, { version?: string }> };
 
 describe('one version everywhere', () => {
-  const [major, minor, patch] = VERSION.split('.').map(Number);
+  const [major = 0, minor = 0, patch = 0] = VERSION.split('.').map(Number);
 
   it('is a plain x.y.z', () => {
     expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/);
