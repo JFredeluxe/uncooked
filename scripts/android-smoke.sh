@@ -35,6 +35,8 @@ fail() {
   echo "Notifications:"; timeout 20 adb shell dumpsys notification --noredact | grep -E "NotificationRecord.*$APP" | cut -c1-220 || true
   echo "Calls:"; api "$SERVER/api/calls" || true; echo
   echo "App log:"; timeout 30 adb logcat -d | grep -E "Uncooked|AndroidRuntime|ForegroundService" | tail -40 || true
+  echo "Focus:"; timeout 20 adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" | head -3 || true
+  echo "Keyguard:"; timeout 20 adb shell dumpsys window policy | grep -iE "keyguard(Showing|Occluded)|isKeyguardShowing" | head -4 || true
   echo "On screen:"; screen_xml | grep -oE '(text|content-desc)="[^"]+"' | head -30 || true
   grep -E "Uncooked|AndroidRuntime|$APP" "$OUT/logcat.txt" | tail -60 || true
   exit 1
@@ -163,6 +165,7 @@ tap() {
   box=$(screen_xml | tr '>' '\n' | grep "content-desc=\"$1\"" | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | head -1)
   [ -n "$box" ] || fail "no $1 button"
   read -r x1 y1 x2 y2 <<< "$(echo "$box" | grep -oE '[0-9]+' | tr '\n' ' ')"
+  echo "tap $1 at $(((x1 + x2) / 2)),$(((y1 + y2) / 2)) from $box on a $(adb shell wm size | tr -d '\r' | tail -1)"
   adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
 }
 said() { api "$SERVER/api/state" | grep -qF "$1"; }
@@ -184,8 +187,20 @@ shot 3-answered
 say "Ringing again, then declining"
 ring "rent"
 eventually 30 "the full-screen call appears" call_screen
-tap Decline
-eventually 30 "the server sees it declined" said "i was calling about rent"
+# A tap right as the screen wakes can be lost, so look again and tap again.
+declined() {
+  for attempt in 1 2 3; do
+    tap Decline
+    for _ in $(seq 10); do
+      if said "i was calling about rent"; then return 0; fi
+      sleep 1
+    done
+    echo "the tap on Decline did nothing (try $attempt)"
+    shot "decline-try-$attempt"
+  done
+  return 1
+}
+if declined; then echo "ok: the server sees it declined"; else fail "the server sees it declined"; fi
 
 say "A reminder with the app closed and the screen off"
 api -X PUT "$SERVER/api/routines" -d '{"reminders":{"on":true,"lead":0}}' >/dev/null
