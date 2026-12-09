@@ -78,7 +78,7 @@ Vault and context engine need no new service.
 - [x] Spaces (create, rename, reorder, archive, restore, delete with or without its tasks, templates, instructions for Lyra, shared spaces; server/src/spaces.ts)
 - [x] Automation engine (triggers, conditions, actions, history, quiet hours, time zones, restart safe)
 - [x] Cooked Meter 2.0 (explained, "Uncook Me" plan, tone, sensitivity, look-ahead, can be turned off; server/src/cooked.ts)
-- [ ] Today dashboard upgrade, usage dashboard
+- [x] Today dashboard upgrade (progress, up next grouped by urgency, week ahead; server/src/today.ts) and usage dashboard (spend, per-model breakdown, caps, backup status)
 
 ### Phase 4: school and Vault
 - [ ] Vault: upload, parse (PDF, DOCX, TXT, Markdown, images), search, tags, duplicates, citations, limits

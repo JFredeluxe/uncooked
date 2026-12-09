@@ -469,6 +469,10 @@ try {
   await p.getByRole('switch', { name: 'Show the Cooked Meter' }).click();
   await tab('Today');
   await uncook.waitFor();
+  // The dashboard: what is late, and how today is going.
+  await p.getByRole('heading', { level: 3, name: 'Overdue' }).waitFor();
+  await p.getByRole('progressbar', { name: 'Done today' }).waitFor();
+  await shot(p, '26g-today-dashboard');
   await tab('List');
   await p.getByRole('checkbox', { name: 'Hand in essay', checked: false }).click();
   step('explains the Cooked Meter, plans an uncook, and can be switched off');

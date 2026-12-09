@@ -754,3 +754,16 @@ dialog.viewer::backdrop { background: rgb(8 5 22 / 0.86); }
 .day-chips .pill[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .auto-quiet-row { border-top: 1px solid var(--line); }
 .auto-quiet input[type='time'] { width: 120px; }
+
+.progress { padding-bottom: 14px; }
+.progress .row { min-height: 0; padding-bottom: 10px; }
+.progress .track i { transition: width 0.4s ease; }
+.up-group + .up-group { margin-top: 12px; }
+.up-group h3 { margin: 0 6px 6px; font-weight: 600; }
+.text-button.more { display: block; margin: 10px 6px 0; }
+.week-button { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: inherit; }
+.week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.week li { display: grid; justify-items: center; gap: 4px; padding: 10px 0; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); }
+.week li[data-today] { border-color: var(--accent); }
+.week li b { font-size: 17px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.week li[data-busy] b { color: var(--ink); }

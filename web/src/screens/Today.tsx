@@ -2,13 +2,14 @@
 import { Button } from '@onlymoein/liquidglass';
 import { api, errorText } from '../api.ts';
 import { useState } from 'react';
-import { countdown, dayName, dueLabel, sortTasks, timeZone, clock } from '../format.ts';
+import { countdown, dayName, dueLabel, timeZone, clock } from '../format.ts';
 import { useNow } from '../hooks.ts';
 import { Icon, type IconName } from '../icons.tsx';
 import { focusLabel, focusProgress } from '../components/Focus.tsx';
 import { SpaceBar } from '../components/SpaceBar.tsx';
 import { LyraMark, Pane, useToast } from '../components/ui.tsx';
 import { splitTexts } from '../texts.ts';
+import { SECTION_NAMES, todayPlan, upNext, type TodayPlan } from '../../../server/src/today.ts';
 import type { Call, Meter, Message, Space, Task } from '../types.ts';
 
 export interface Ask {
@@ -101,6 +102,48 @@ function Uncook({ meter, onLockIn, hasFocus }: { meter: Meter; onLockIn: () => v
   );
 }
 
+/** How much of today is done. Never guilt: nothing here goes red. */
+function Progress({ done, total }: { done: number; total: number }) {
+  if (total === 0) return null;
+  const all = done >= total;
+  return (
+    <Pane className="progress">
+      <div className="row">
+        <Icon name="check" size={22} />
+        <span className="grow">
+          <strong>{all ? 'All done for today' : `${done} of ${total} done today`}</strong>
+          <span className="small muted block">{all ? 'Nothing left that is due. Nice.' : `${total - done} to go`}</span>
+        </span>
+      </div>
+      <span
+        className="track" role="progressbar" aria-label="Done today" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}
+      >
+        <i style={{ width: `${(done / total) * 100}%` }} />
+      </span>
+    </Pane>
+  );
+}
+
+/** The next seven days at a glance. Only shown when something is coming. */
+function Week({ week, onList }: { week: TodayPlan<Task>['week']; onList: () => void }) {
+  if (week.every((day) => day.count === 0)) return null;
+  return (
+    <button type="button" className="week-button" onClick={onList} aria-label="The next 7 days. Open the list">
+      <ol className="week">
+        {week.map((day) => (
+          <li
+            key={day.date} data-today={day.today || undefined} data-busy={day.count > 0 || undefined}
+            aria-label={`${day.today ? 'Today' : day.weekday}: ${day.count === 0 ? 'nothing due' : `${day.count} due`}`}
+          >
+            <span className="small muted" aria-hidden="true">{day.today ? 'Today' : day.weekday}</span>
+            <b aria-hidden="true">{day.count || '·'}</b>
+          </li>
+        ))}
+      </ol>
+    </button>
+  );
+}
+
 interface Props {
   tasks: Task[];
   meter: Meter;
@@ -125,16 +168,17 @@ export function Today({
   tasks, meter, messages, focus, hasKey, typing, asks, onLockIn, onShowFocus, onCall, onChat, onList, onKeys, waiting = 0, spaces, activeSpace,
 }: Props) {
   const now = useNow(60_000); // things become overdue while the app sits open
-  const groups = sortTasks(tasks);
+  const plan = todayPlan(tasks, { now, timeZone: timeZone() });
   const { level } = meter;
   // With the meter off the header is plain: today's date and what's due, with no score or colour.
   const name = meter.enabled ? meter.name : 'Today';
-  const counts = [groups.overdue.length && `${groups.overdue.length} overdue`, groups.today.length && `${groups.today.length} due today`].filter(Boolean).join(', ');
+  const { overdue, today } = plan.sections;
+  const counts = [overdue.length && `${overdue.length} overdue`, today.length && `${today.length} due today`].filter(Boolean).join(', ');
   const next = meter.next;
   const detail = meter.enabled
     ? meter.detail || (next ? `Next: ${next.title}, ${dayName(new Date(next.at))}` : 'Nothing due')
     : counts || 'Nothing due';
-  const upNext = [...groups.overdue, ...groups.today, ...groups.later, ...groups.someday].slice(0, 3);
+  const next5 = upNext(plan, 5);
   const said = lastText(messages);
 
   return (
@@ -154,6 +198,8 @@ export function Today({
       <SpaceBar spaces={spaces} active={activeSpace} />
 
       {meter.enabled && <Uncook meter={meter} onLockIn={onLockIn} hasFocus={Boolean(focus)} />}
+
+      <Progress {...plan.progress} />
 
       {focus && <Running call={focus} onOpen={onShowFocus} />}
 
@@ -200,14 +246,22 @@ export function Today({
           <h2>Up next</h2>
           <button type="button" className="text-button" onClick={onList}>See all</button>
         </div>
-        <Pane>
-          {upNext.length ? (
-            <ul>{upNext.map((task) => <Due key={task.id} task={task} late={groups.overdue.includes(task)} />)}</ul>
-          ) : (
-            <p className="empty muted">Nothing on your list. Text Lyra a deadline and it lands here.</p>
-          )}
-        </Pane>
+        {next5.groups.length ? (
+          next5.groups.map(({ section, tasks: shown }) => (
+            <div key={section} className="up-group">
+              <h3 className="small muted">{SECTION_NAMES[section]}</h3>
+              <Pane><ul>{shown.map((task) => <Due key={task.id} task={task} late={section === 'overdue'} />)}</ul></Pane>
+            </div>
+          ))
+        ) : (
+          <Pane><p className="empty muted">Nothing on your list. Text Lyra a deadline and it lands here.</p></Pane>
+        )}
+        {next5.more > 0 && (
+          <button type="button" className="text-button more" onClick={onList}>{next5.more} more on your list</button>
+        )}
       </section>
+
+      <Week week={plan.week} onList={onList} />
 
       {hasKey && (
         <section>
