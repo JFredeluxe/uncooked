@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -24,6 +25,7 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.view.WindowInsets;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.CookieManager;
@@ -58,6 +60,9 @@ public class MainActivity extends Activity {
     private static final int ASK_MIC = 1;
     private static final int ASK_NOTIFICATIONS = 2;
     private static final int PICK_FILE = 3;
+    private static final int UNLOCK = 4;
+    /** How long the app can be away before it asks for the phone's screen lock again. */
+    private static final long LOCK_GRACE_MS = 2 * 60_000;
 
     /** True while the app is in front, so the call service stays quiet. */
     static volatile boolean onScreen;
@@ -77,6 +82,16 @@ public class MainActivity extends Activity {
     private Uri cameraUri;
     /** Light or dark, as this screen was drawn. */
     private int night;
+    /** The app lock's cover, while the app is locked. It always sits above everything else. */
+    private View lockView;
+    /** The phone's screen lock prompt is up. */
+    private boolean unlocking;
+    /** The person backed out of that prompt; do not throw it straight back at them. */
+    private boolean declined;
+    /** When the app last went out of sight, or 0 if it has not since it was unlocked. */
+    private long leftAt;
+    /** A call was answered from the lock screen, so lock again as soon as the app is left. */
+    private boolean lockSoon;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -92,8 +107,11 @@ public class MainActivity extends Activity {
         if (saved == null) takeShare(getIntent());
 
         String answer = takeAnswer(getIntent());
+        applySecure();
         if (Server.url(this) == null) showSetup(null);
         else showApp(answer == null ? "/" : "/#answer=" + answer);
+        // A call being answered gets through; everything else waits for the screen lock.
+        if (answer == null && lockOn()) lock();
     }
 
     /** The phone switched between light and dark. Redraw, unless that would cut off something in progress. */
@@ -151,6 +169,8 @@ public class MainActivity extends Activity {
             // Picking up from the lock screen should not ask for the PIN first.
             setShowWhenLocked(true);
             setTurnScreenOn(true);
+            KeyguardManager keys = getSystemService(KeyguardManager.class);
+            if (keys != null && keys.isKeyguardLocked() && lockOn()) lockSoon = true;
         }
         return id;
     }
@@ -161,6 +181,8 @@ public class MainActivity extends Activity {
         setIntent(intent);
         takeShare(intent);
         String id = takeAnswer(intent);
+        // Picking up a call is allowed through the lock; it locks again once the app is left (see takeAnswer).
+        if (id != null && lockView != null) unlockNow();
         if (id == null || web == null) return;
         if (loaded) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('uncooked:answer',{detail:'" + id + "'}))", null);
         else web.loadUrl(Server.url(this) + "/#answer=" + id);
@@ -184,6 +206,7 @@ public class MainActivity extends Activity {
     }
 
     private void takeShortcut() {
+        if (lockView != null) return; // waits until the app is unlocked
         String action = shortcut;
         shortcut = null;
         if (action != null) deliver("{\"do\":\"" + action + "\"}");
@@ -321,13 +344,14 @@ public class MainActivity extends Activity {
         if (cover != null) root.removeView(cover);
         cover = view;
         root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        raiseLock();
         onScreen = false; // the page cannot ring from behind this
     }
 
     private void hideCover() {
         if (cover != null) root.removeView(cover);
         cover = null;
-        onScreen = resumed;
+        onScreen = resumed && lockView == null;
     }
 
     private void showUnreachable() {
@@ -376,6 +400,8 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        if (lockView != null) web.setVisibility(View.INVISIBLE);
+        raiseLock();
         web.loadUrl(Server.url(this) + path);
     }
 
@@ -482,6 +508,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == UNLOCK) {
+            unlocking = false;
+            if (result == RESULT_OK) unlockNow();
+            else declined = true;
+            return;
+        }
         if (request != PICK_FILE) return;
         if (cameraUri != null) {
             if (result == RESULT_OK) {
@@ -628,6 +660,127 @@ public class MainActivity extends Activity {
         public void changeServer() {
             runOnUiThread(() -> showSetup(null));
         }
+
+        /** "unavailable" (the phone has no screen lock), "off" or "on". */
+        @JavascriptInterface
+        public String lockState() {
+            if (!secure()) return "unavailable";
+            return Server.prefs(MainActivity.this).getBoolean("lock", false) ? "on" : "off";
+        }
+
+        @JavascriptInterface
+        public void setLock(boolean on) {
+            runOnUiThread(() -> {
+                Server.prefs(MainActivity.this).edit().putBoolean("lock", on && secure()).apply();
+                applySecure();
+                leftAt = 0;
+                if (!on && lockView != null) unlockNow();
+                tell("uncooked:lock");
+            });
+        }
+
+        /** JSON of what the last update check found, or "" if it has not run. */
+        @JavascriptInterface
+        public String updateState() {
+            return Updates.state(MainActivity.this, version());
+        }
+
+        @JavascriptInterface
+        public void checkUpdate() {
+            Context app = getApplicationContext();
+            String current = version();
+            new Thread(() -> {
+                Updates.check(app, current);
+                runOnUiThread(() -> tell("uncooked:update"));
+            }).start();
+        }
+
+        /** Opens the release page in the browser. The person installs it themselves. */
+        @JavascriptInterface
+        public void openUpdate() {
+            runOnUiThread(() -> {
+                String page = Updates.page(MainActivity.this, version());
+                if (page == null) return;
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(page)));
+                } catch (ActivityNotFoundException ignored) {
+                    // no browser
+                }
+            });
+        }
+    }
+
+    private void tell(String event) {
+        if (web != null && loaded) web.evaluateJavascript("window.dispatchEvent(new Event('" + event + "'))", null);
+    }
+
+    // --- app lock ---
+
+    private boolean secure() {
+        KeyguardManager keys = getSystemService(KeyguardManager.class);
+        return keys != null && keys.isDeviceSecure();
+    }
+
+    /** The lock is switched on and the phone still has a screen lock to check against. */
+    private boolean lockOn() {
+        return Server.prefs(this).getBoolean("lock", false) && secure();
+    }
+
+    /** While the lock is on, the app stays out of screenshots and the recent apps picture. */
+    private void applySecure() {
+        if (Server.prefs(this).getBoolean("lock", false)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
+    private void raiseLock() {
+        if (lockView != null) root.bringChildToFront(lockView);
+    }
+
+    private void lock() {
+        if (lockView != null) return;
+        LinearLayout box = Ui.column(this);
+        box.setBackground(Ui.backdrop(this));
+        box.setClickable(true); // taps must not reach anything underneath
+        box.setPadding(Ui.dp(this, 28), Ui.dp(this, 96), Ui.dp(this, 28), Ui.dp(this, 32));
+        box.addView(Ui.mark(this), new LinearLayout.LayoutParams(Ui.dp(this, 132), Ui.dp(this, 132)));
+        box.addView(Ui.label(this, "Uncooked is locked", 24, Ui.text(this)), Ui.row(this, 14));
+        box.addView(Ui.label(this, "Use your phone's screen lock to open it.", 14, Ui.muted(this)), Ui.row(this, 8));
+        Button unlock = Ui.button(this, "Unlock", true);
+        unlock.setOnClickListener(view -> askUnlock());
+        box.addView(unlock, Ui.row(this, 28));
+        lockView = box;
+        root.addView(box, new FrameLayout.LayoutParams(-1, -1));
+        if (web != null) web.setVisibility(View.INVISIBLE);
+        onScreen = false; // the page cannot ring from behind this
+    }
+
+    private void askUnlock() {
+        if (unlocking || lockView == null) return;
+        declined = false;
+        KeyguardManager keys = getSystemService(KeyguardManager.class);
+        Intent ask = keys == null ? null
+                : keys.createConfirmDeviceCredentialIntent("Uncooked", "Unlock to open your chat with Lyra.");
+        if (ask == null) {
+            unlockNow(); // the phone has no screen lock any more, so there is nothing to check
+            return;
+        }
+        unlocking = true;
+        try {
+            startActivityForResult(ask, UNLOCK);
+        } catch (RuntimeException failure) {
+            unlocking = false;
+        }
+    }
+
+    private void unlockNow() {
+        if (lockView == null) return;
+        root.removeView(lockView);
+        lockView = null;
+        leftAt = 0;
+        declined = false;
+        if (web != null) web.setVisibility(View.VISIBLE);
+        onScreen = resumed && cover == null;
+        takeShortcut();
     }
 
     // --- lifecycle ---
@@ -636,8 +789,11 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
-        onScreen = cover == null;
+        onScreen = cover == null && lockView == null;
         if (web != null) web.onResume();
+        if (lockView == null && !unlocking && leftAt != 0 && lockOn()
+                && SystemClock.elapsedRealtime() - leftAt > LOCK_GRACE_MS) lock();
+        if (lockView != null && !unlocking && !declined) askUnlock();
         CallService.reconsider();
         CallService.poke(this);
         notifyPage();
@@ -649,6 +805,12 @@ public class MainActivity extends Activity {
         super.onPause();
         resumed = false;
         onScreen = false;
+        if (!unlocking) {
+            // Going away for real (not just to the screen lock prompt).
+            leftAt = lockSoon ? SystemClock.elapsedRealtime() - LOCK_GRACE_MS - 1 : SystemClock.elapsedRealtime();
+            lockSoon = false;
+            declined = false;
+        }
         CookieManager.getInstance().flush();
         // If a call is still ringing when the app is put away, the phone takes over.
         root.postDelayed(CallService::reconsider, 800);

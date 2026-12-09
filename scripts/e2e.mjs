@@ -798,6 +798,54 @@ try {
   await shortcut.close();
   step('opens straight to a home screen shortcut');
 
+  // Inside the Android app the phone adds an app lock and an update check. A stand-in for its bridge proves the rows work.
+  const droid = await phone.newPage();
+  watch(droid, 'android');
+  await droid.addInitScript(() => {
+    const fake = { lock: 'off', update: '', calls: [] };
+    window.__droid = fake;
+    window.UncookedAndroid = {
+      ready() {}, takeLaunch: () => '', ringState: () => 'off', enableRinging() {}, disableRinging() {}, changeServer() {},
+      lockState: () => fake.lock,
+      setLock(on) {
+        fake.calls.push(`lock:${on}`);
+        fake.lock = on ? 'on' : 'off';
+        window.dispatchEvent(new Event('uncooked:lock'));
+      },
+      updateState: () => fake.update,
+      checkUpdate() {
+        fake.calls.push('check');
+        setTimeout(() => {
+          fake.update = JSON.stringify({ current: '2.0.0', latest: 'v2.1.0', newer: true, url: 'https://github.com/JFredeluxe/uncooked/releases/tag/v2.1.0', note: '', checkedAt: Date.now() });
+          window.dispatchEvent(new Event('uncooked:update'));
+        }, 80);
+      },
+      openUpdate() { fake.calls.push('open'); },
+    };
+  });
+  await droid.goto(`${base}/`);
+  await droid.getByRole('tab', { name: /^You/ }).click();
+  await droid.getByRole('radio', { name: 'Devices', exact: true }).click();
+  const lockSwitch = droid.getByRole('switch', { name: 'App lock' });
+  await lockSwitch.waitFor();
+  assert.equal(await lockSwitch.getAttribute('aria-checked'), 'false');
+  await lockSwitch.click();
+  await droid.waitForFunction(() => document.querySelector('[aria-label="App lock"]')?.getAttribute('aria-checked') === 'true');
+  await droid.getByText(/^App version/).first().waitFor();
+  await droid.getByRole('button', { name: 'Check', exact: true }).click();
+  await droid.getByText('2.1.0 is out. You install it yourself.').waitFor();
+  await shot(droid, '28-android-rows');
+  await droid.getByRole('button', { name: 'Get it' }).click();
+  await lockSwitch.click();
+  await droid.waitForFunction(() => document.querySelector('[aria-label="App lock"]')?.getAttribute('aria-checked') === 'false');
+  assert.deepEqual(await droid.evaluate(() => window.__droid.calls), ['lock:true', 'check', 'open', 'lock:false']);
+  // A phone with no screen lock cannot use the app lock, and says why.
+  await droid.evaluate(() => { window.__droid.lock = 'unavailable'; window.dispatchEvent(new Event('uncooked:lock')); });
+  await droid.getByText('Set a screen lock on this phone first.').waitFor();
+  assert.equal(await droid.getByRole('switch', { name: 'App lock' }).isDisabled(), true);
+  await droid.close();
+  step('shows the phone app lock and update check, and passes taps to the phone');
+
   // A closed-app notification, pushed straight into the service worker.
   const cdp = await phone.newCDPSession(p);
   const registrations = [];

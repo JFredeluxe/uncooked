@@ -2,11 +2,11 @@
 import { Button, NavigationBar, SegmentedControl, Switch } from '@onlymoein/liquidglass';
 import QRCode from 'qrcode';
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { android, type RingState } from '../android.ts';
+import { android, type LockState, type RingState, type UpdateInfo } from '../android.ts';
 import { api, errorText } from '../api.ts';
 import { alertsAllowed, alertsSupported, enableAlerts } from '../call/alerts.ts';
 import { ConfirmButton, Pane, RouteBadge, useToast } from '../components/ui.tsx';
-import { dayName, dueLabel, timeZone, usd } from '../format.ts';
+import { clock, dayName, dueLabel, timeZone, usd } from '../format.ts';
 import { hapticsAvailable, hapticsOn, setHaptics } from '../haptics.ts';
 import { saveStartScreen, startScreen, useMedia, type StartOn } from '../hooks.ts';
 import { Icon } from '../icons.tsx';
@@ -637,6 +637,89 @@ function Calls({ pushKey, upcoming }: { pushKey: string; upcoming: Call[] }) {
   );
 }
 
+/** The app's own screen lock, using the phone's PIN, pattern or fingerprint. */
+function AppLock() {
+  const [state, setState] = useState<LockState>(() => android!.lockState!());
+  useEffect(() => {
+    const refresh = () => setState(android!.lockState!());
+    window.addEventListener('uncooked:lock', refresh);
+    return () => window.removeEventListener('uncooked:lock', refresh);
+  }, []);
+  return (
+    <li className="row">
+      <span className="grow">
+        App lock
+        <span className="small muted block">
+          {state === 'unavailable'
+            ? 'Set a screen lock on this phone first.'
+            : 'Asks for your phone\'s screen lock after the app has been away for a couple of minutes. Also hides the app from screenshots and recent apps.'}
+        </span>
+      </span>
+      <Switch
+        checked={state === 'on'} disabled={state === 'unavailable'} aria-label="App lock"
+        onCheckedChange={(next) => android!.setLock!(next)}
+      />
+    </li>
+  );
+}
+
+function readUpdate(): UpdateInfo | null {
+  try {
+    const text = android!.updateState!();
+    return text ? (JSON.parse(text) as UpdateInfo) : null;
+  } catch {
+    return null;
+  }
+}
+
+const UPDATE_NOTE: Record<UpdateInfo['note'], string> = {
+  '': '',
+  none: 'No newer version has been published yet.',
+  offline: 'Could not reach GitHub.',
+  limit: 'GitHub asked to wait a bit. Try again later.',
+};
+
+/** Looks for a newer version only when asked. It never downloads or installs anything. */
+function AppUpdate() {
+  const [info, setInfo] = useState<UpdateInfo | null>(readUpdate);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const refresh = () => {
+      setInfo(readUpdate());
+      setBusy(false);
+    };
+    window.addEventListener('uncooked:update', refresh);
+    return () => window.removeEventListener('uncooked:update', refresh);
+  }, []);
+  const found = Boolean(info && !info.note && info.newer);
+  return (
+    <li className="row">
+      <span className="grow">
+        App version {info?.current ?? VERSION_LABEL.replace(/^v/i, '')}
+        <span className="small muted block">
+          {!info
+            ? 'Checks GitHub for a newer one when you ask.'
+            : found ? `${info.latest.replace(/^v/i, '')} is out. You install it yourself.`
+              : info.note ? UPDATE_NOTE[info.note] : `You have the latest. Checked at ${clock(info.checkedAt)}.`}
+        </span>
+      </span>
+      {found ? (
+        <button type="button" className="pill" onClick={() => android!.openUpdate!()}>Get it</button>
+      ) : (
+        <button
+          type="button" className="pill" disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            android!.checkUpdate!();
+          }}
+        >
+          {busy ? 'Checking' : 'Check'}
+        </button>
+      )}
+    </li>
+  );
+}
+
 function Install() {
   const available = useSyncExternalStore(installer.subscribe, installer.available);
   if (android) {
@@ -648,6 +731,8 @@ function Install() {
             <span className="grow">Server<span className="small muted block">{location.host}</span></span>
             <button type="button" className="pill" onClick={() => android!.changeServer()}>Change</button>
           </li>
+          {android.lockState && android.setLock && <AppLock />}
+          {android.updateState && android.checkUpdate && android.openUpdate && <AppUpdate />}
         </ul></Pane>
       </section>
     );

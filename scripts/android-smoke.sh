@@ -171,6 +171,12 @@ tap() {
 said() { api "$SERVER/api/state" | grep -qF "$1"; }
 quiet() { api "$SERVER/api/calls" | grep -q '"ringing":null'; }
 
+say "Quick settings tile and home screen widget"
+tile_registered() { adb shell dumpsys package $APP | grep -q 'uncooked/\.CallTile'; }
+eventually 20 "the Call Lyra tile is registered" tile_registered
+widget_registered() { adb shell dumpsys appwidget | grep -q 'com.jfredeluxe.uncooked.Widget'; }
+eventually 20 "the home screen widget is registered" widget_registered
+
 say "Ringing with the app closed and the screen off"
 ring "your econ quiz"
 eventually 30 "a call notification is posted" posted

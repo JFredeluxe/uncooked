@@ -1,7 +1,7 @@
 name: Android
 on:
   push:
-    paths: ['android/**', 'scripts/android-smoke.sh', '.github/workflows/android.yml']
+    paths: ['android/**', 'scripts/android-smoke.sh', 'scripts/android-checks.sh', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,6 +26,8 @@ jobs:
           else
             echo "No permanent key set. Signing with a throwaway key."
           fi
+      - name: Check the plain-Java parts
+        run: bash scripts/android-checks.sh
       - name: Build the APK
         working-directory: android
         env:

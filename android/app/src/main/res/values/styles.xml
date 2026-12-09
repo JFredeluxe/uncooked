@@ -18,6 +18,7 @@
     <color name="mark_glyph">#FFFFFF</color>
     <color name="mark_glow">#55000000</color>
     <color name="star">#330B0B0C</color>
+    <color name="widget_fill">#F2FFFFFF</color>
     <color name="error">#BD2630</color>
     <color name="ripple">#330B0B0C</color>
 
