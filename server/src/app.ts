@@ -11,6 +11,10 @@ import { CallCenter } from './calls.ts';
 import { ChatEngine } from './chat.ts';
 import { budget, DEFAULT_DAILY_REQUESTS } from './budget.ts';
 import { DEFAULT_ROUTER, MAX_POOL, type RouterSettings } from './router.ts';
+import { AutomationEngine } from './automation-engine.ts';
+import {
+  AUTOMATION_TEMPLATES, AutomationError, AutomationInput, AutomationPatch, DEFAULT_QUIET, QuietSchema, type Quiet,
+} from './automations.ts';
 import { DEFAULT_COOKED, type CookedSettings } from './cooked.ts';
 import { MEMORY_KINDS } from './memory.ts';
 import { MAX_INSTRUCTIONS, MAX_NAME, SPACE_TEMPLATES, SpaceError } from './spaces.ts';
@@ -55,6 +59,9 @@ const repeat = z.enum(REPEATS as [Repeat, ...Repeat[]]);
 const timeZone = z.string().max(60).optional();
 
 const Bodies = {
+  automation: AutomationInput,
+  automationPatch: AutomationPatch,
+  quiet: QuietSchema,
   pair: z.object({ code: z.string().min(4).max(20), name: z.string().trim().min(1).max(60) }),
   message: z.object({
     text: z.string().max(8000),
@@ -219,6 +226,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   const push = new Push(config, store, overrides.sendPush);
   push.follow(calls);
   const reminders = new Reminders(store, hub, push, () => calls.touch());
+  const automations = new AutomationEngine({ store, hub, push, changed: () => calls.touch() });
   engine.onCallsChanged = () => {
     calls.tick();
     hub.broadcast({ type: 'calls', upcoming: calls.upcoming() });
@@ -585,7 +593,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     try {
       return fn();
     } catch (error) {
-      if (error instanceof SpaceError) throw new HttpError(400, error.message);
+      if (error instanceof SpaceError || error instanceof AutomationError) throw new HttpError(400, error.message);
       throw error;
     }
   };
@@ -895,6 +903,48 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
       },
     });
   }
+  // --- automations ---
+
+  const automationState = () => ({
+    automations: store.automations.list(),
+    quiet: store.getSetting<Quiet>('automationQuiet', DEFAULT_QUIET),
+    runs: store.automations.runs({ limit: 60 }),
+  });
+  const announceAutomations = () => hub.broadcast({ type: 'automations' });
+
+  app.get('/api/automations', async () => ({ ...automationState(), templates: AUTOMATION_TEMPLATES }));
+
+  app.post('/api/automations', async (request, reply) => {
+    const automation = guard(() => store.automations.create(body(Bodies.automation, request)));
+    announceAutomations();
+    return reply.status(201).send({ automation });
+  });
+
+  app.put('/api/automations/quiet', async (request) => {
+    store.setSetting('automationQuiet', body(Bodies.quiet, request));
+    announceAutomations();
+    return automationState();
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/automations/:id', async (request) => {
+    const automation = guard(() => store.automations.update(request.params.id, body(Bodies.automationPatch, request)));
+    if (!automation) throw new HttpError(404, 'No such automation.');
+    announceAutomations();
+    return { automation };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/automations/:id', async (request) => {
+    if (!store.automations.remove(request.params.id)) throw new HttpError(404, 'No such automation.');
+    announceAutomations();
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/automations/:id/test', async (request) => {
+    const automation = store.automations.get(request.params.id);
+    if (!automation) throw new HttpError(404, 'No such automation.');
+    return automations.test(automation);
+  });
+
   app.setNotFoundHandler((request, reply) => {
     if (hasWeb && request.method === 'GET' && !request.url.startsWith('/api/')) return reply.sendFile('index.html');
     return reply.status(404).send({ error: 'Not found.' });
@@ -902,9 +952,11 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
 
   calls.start();
   reminders.start();
+  automations.start();
 
   app.addHook('preClose', async () => {
     reminders.stop();
+    automations.stop();
     push.stop();
     calls.stop();
     engine.stop();
@@ -918,5 +970,5 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     store.close();
   });
 
-  return { app, store, engine, models, calls, reminders, backup, cloud, proposals };
+  return { app, store, engine, models, calls, reminders, automations, backup, cloud, proposals };
 }

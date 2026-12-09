@@ -201,7 +201,7 @@ function Home({ lyra }: { lyra: Lyra }) {
     : tab === 'you' ? (
       <You
         tab={section} onTab={setYouTab} keys={lyra.keys} spend={lyra.spend} catalog={lyra.catalog}
-        reloadCatalog={lyra.loadCatalog} devicesRevision={lyra.devicesRevision} pushKey={lyra.pushKey}
+        reloadCatalog={lyra.loadCatalog} devicesRevision={lyra.devicesRevision} automationsRevision={lyra.automationsRevision} pushKey={lyra.pushKey}
         upcomingCalls={lyra.upcomingCalls} memories={lyra.memories} routines={lyra.routines}
         pendingMemories={lyra.pendingMemories} autoMemory={lyra.autoMemory} cooked={lyra.cooked} spaces={lyra.spaces}
       />

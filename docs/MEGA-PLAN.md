@@ -76,7 +76,7 @@ Vault and context engine need no new service.
 
 ### Phase 3: spaces, dashboard, automations
 - [x] Spaces (create, rename, reorder, archive, restore, delete with or without its tasks, templates, instructions for Lyra, shared spaces; server/src/spaces.ts)
-- [ ] Automation engine (triggers, conditions, actions, history, quiet hours, time zones, restart safe)
+- [x] Automation engine (triggers, conditions, actions, history, quiet hours, time zones, restart safe)
 - [x] Cooked Meter 2.0 (explained, "Uncook Me" plan, tone, sensitivity, look-ahead, can be turned off; server/src/cooked.ts)
 - [ ] Today dashboard upgrade, usage dashboard
 

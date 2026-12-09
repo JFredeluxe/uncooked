@@ -64,6 +64,7 @@ export function useLyra() {
   const [connected, setConnected] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
   const [devicesRevision, setDevicesRevision] = useState(0);
+  const [automationsRevision, setAutomationsRevision] = useState(0);
   const [session, setSession] = useState(0);
   const queue = useRef(Promise.resolve());
 
@@ -84,6 +85,7 @@ export function useLyra() {
     const apply = (event: ServerEvent) => {
       if (event.type === 'models') return void loadCatalog();
       if (event.type === 'devices') return setDevicesRevision((n) => n + 1);
+      if (event.type === 'automations') return setAutomationsRevision((n) => n + 1);
       if (event.type === 'message' && event.message.clientId) {
         const { clientId } = event.message;
         setPending((list) => list.filter((p) => p.clientId !== clientId));
@@ -235,7 +237,7 @@ export function useLyra() {
   const model = catalog?.groups.flatMap((g) => g.models).find((m) => m.key === catalog.selected) ?? null;
 
   return {
-    status, connected, catalog, model, pending, devicesRevision,
+    status, connected, catalog, model, pending, devicesRevision, automationsRevision,
     ...data,
     send, sendSpoken, discard, reload, loadCatalog,
     resend: enqueue,

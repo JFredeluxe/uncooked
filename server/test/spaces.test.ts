@@ -299,7 +299,7 @@ describe('upgrading an older database', () => {
     migrate(db, { migrations: MIGRATIONS.filter((m) => m.version <= 5) });
     db.prepare('INSERT INTO tasks (id, title, created_at) VALUES (?, ?, ?)').run('t1', 'Old task', 1);
     db.prepare(`INSERT INTO memories (id, text, kind, category, source, created_at) VALUES ('m1', 'Old note', 'long', '', 'user', 1)`).run();
-    const result = migrate(db);
+    const result = migrate(db, { migrations: MIGRATIONS.filter((m) => m.version <= 6) });
     expect(result.applied).toEqual([expect.stringMatching(/^spaces/)]);
     expect(db.prepare('SELECT title, space_id FROM tasks').get()).toMatchObject({ title: 'Old task', space_id: null });
     expect(db.prepare('SELECT text, space_id FROM memories').get()).toMatchObject({ text: 'Old note', space_id: null });

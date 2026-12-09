@@ -5,6 +5,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { hashToken, newPairCode, newToken, normalizeCode, type Vault } from './crypto.ts';
 import { Memories } from './memory.ts';
+import { Automations } from './automations.ts';
 import { Spaces, visibleIn, type Space } from './spaces.ts';
 import { migrate, type MigrationResult } from './migrations.ts';
 import { deadline, nextDue, wallIn } from './time.ts';
@@ -59,6 +60,7 @@ export class Store {
   readonly upgrade: MigrationResult;
   readonly memories: Memories;
   readonly spaces: Spaces;
+  readonly automations: Automations;
   private readonly vault: Vault;
 
   constructor(dataDir: string, vault: Vault) {
@@ -70,7 +72,9 @@ export class Store {
     this.upgrade = migrate(this.db, { file });
     this.memories = new Memories(this.db);
     this.spaces = new Spaces(this.db);
+    this.automations = new Automations(this.db);
     this.memories.tidy();
+    this.automations.tidy();
   }
 
   /** Call once when the server starts, never from a second process. */

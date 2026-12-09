@@ -7,6 +7,9 @@ import type { CookedSettings } from '../../server/src/cooked.ts';
 import type { Space } from '../../server/src/spaces.ts';
 
 export type { Space, SpaceTemplate } from '../../server/src/spaces.ts';
+export type {
+  AutoAction, Automation, AutomationInput, Condition, Quiet, Run as AutomationRun, Trigger,
+} from '../../server/src/automations.ts';
 
 export type { CookedSettings, Meter } from '../../server/src/cooked.ts';
 
@@ -68,6 +71,7 @@ export type ServerEvent =
   | { type: 'keys'; keys: Keys }
   | { type: 'models' }
   | { type: 'devices' }
+  | { type: 'automations' }
   | { type: 'call'; call: Call; upcoming: Call[] }
   | { type: 'calls'; upcoming: Call[] }
   | { type: 'memories'; memories: Memory[]; pending?: Memory[] }

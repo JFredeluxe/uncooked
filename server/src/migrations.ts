@@ -190,6 +190,35 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 7,
+    name: 'automations with a run history that stops anything firing twice',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS automations (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          enabled INTEGER NOT NULL DEFAULT 0,
+          enabled_at INTEGER,
+          trigger TEXT NOT NULL,
+          conditions TEXT NOT NULL DEFAULT '[]',
+          actions TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          last_run_at INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS automation_runs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          automation_id TEXT NOT NULL,
+          key TEXT NOT NULL,
+          at INTEGER NOT NULL,
+          status TEXT NOT NULL,
+          detail TEXT NOT NULL DEFAULT '',
+          UNIQUE (automation_id, key)
+        );
+        CREATE INDEX IF NOT EXISTS automation_runs_at ON automation_runs(at);
+      `);
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS.at(-1)!.version;

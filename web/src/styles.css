@@ -739,3 +739,18 @@ dialog.viewer::backdrop { background: rgb(8 5 22 / 0.86); }
 .space-create { display: grid; gap: 8px; width: 100%; }
 .space-create .pair { display: flex; gap: 8px; }
 .space-create .pair input { flex: 1; min-width: 0; }
+
+.auto-item + .auto-item { border-top: 1px solid var(--line); }
+.auto-item > .row { min-height: 52px; }
+.auto-item .space-name .block, .auto-quiet-row .block { display: block; }
+.auto-last { margin: -6px 12px 10px; }
+.auto-detail { display: grid; gap: 10px; padding: 0 12px 14px; }
+.auto-detail ul { margin: 0; padding-left: 18px; }
+.auto-runs { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.auto-build { width: 100%; }
+.auto-build .space-editor { padding: 0; }
+.day-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.day-chips .pill { min-width: 46px; }
+.day-chips .pill[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.auto-quiet-row { border-top: 1px solid var(--line); }
+.auto-quiet input[type='time'] { width: 120px; }

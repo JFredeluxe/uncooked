@@ -11,6 +11,7 @@ import { saveStartScreen, startScreen, type StartOn } from '../hooks.ts';
 import { Icon } from '../icons.tsx';
 import { installer, isInstalled } from '../install.ts';
 import type { Call, Catalog, CookedSettings, Device, Keys, Memory, Route, Routines, Space, Spend } from '../types.ts';
+import { AutomationsManager } from './Automations.tsx';
 import { SpacesManager } from './Spaces.tsx';
 import { BackupStatus, BudgetNotice, Usage } from './Usage.tsx';
 import { VERSION_LABEL } from '../version.ts';
@@ -757,6 +758,7 @@ interface Props {
   catalog: Catalog | null;
   reloadCatalog: () => Promise<void>;
   devicesRevision: number;
+  automationsRevision: number;
   pushKey: string;
   upcomingCalls: Call[];
   memories: Memory[];
@@ -768,7 +770,7 @@ interface Props {
 }
 
 export function You({
-  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, pushKey, upcomingCalls, memories, pendingMemories, autoMemory, cooked, spaces, routines,
+  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, automationsRevision, pushKey, upcomingCalls, memories, pendingMemories, autoMemory, cooked, spaces, routines,
 }: Props) {
   const toast = useToast();
   const clear = () =>
@@ -792,6 +794,10 @@ export function You({
               <h2>Spaces</h2>
               <SpacesManager spaces={spaces} />
               <p className="small muted note">Each space keeps its own tasks and instructions for Lyra. All shows everything.</p>
+            </section>
+            <section>
+              <h2>Automations</h2>
+              <AutomationsManager revision={automationsRevision} tone={cooked.tone} />
             </section>
             <section>
               <h2>Cooked Meter</h2>

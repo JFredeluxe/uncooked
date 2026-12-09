@@ -448,6 +448,9 @@ try {
   step('auto-picks a cheaper model only when switched on');
 
   // Cooked Meter 2.0: explained, with a plan, and fully switch-offable.
+  // Its own task, so the meter never depends on what time of day this runs.
+  await tab('List');
+  await addTask('Hand in essay', -1);
   await tab('Today');
   const uncook = p.getByRole('button', { name: /Uncook me/ });
   await uncook.waitFor();
@@ -467,6 +470,7 @@ try {
   await tab('Today');
   await uncook.waitFor();
   await tab('List');
+  await p.getByRole('checkbox', { name: 'Hand in essay', checked: false }).click();
   step('explains the Cooked Meter, plans an uncook, and can be switched off');
 
   // Spaces: make one from a template, see it where you work, add a task in it, then delete the space and keep the task.
@@ -502,6 +506,30 @@ try {
   await tab('List');
   await p.getByRole('checkbox', { name: 'Read chapter 4' }).waitFor();
   step('keeps School, Work and Home apart with spaces, and never loses a task');
+
+  // Automations: start from a ready-made one (it starts off), switch it on, test it, set quiet hours, delete it.
+  await tab('You');
+  await section('Lyra');
+  await p.getByLabel('Ready-made').selectOption('morning');
+  await p.getByRole('button', { name: 'Add it' }).click();
+  const auto = p.getByRole('button', { name: /^Morning heads-up/, expanded: false });
+  await auto.waitFor();
+  await p.getByRole('switch', { name: 'Turn Morning heads-up on' }).waitFor();
+  await p.getByRole('switch', { name: 'Turn Morning heads-up on' }).click();
+  await p.getByRole('switch', { name: 'Turn Morning heads-up off' }).waitFor();
+  await auto.click();
+  await p.getByText('Text a summary of what is due').waitFor();
+  await p.getByRole('button', { name: 'Test now' }).click();
+  await p.getByText(/Test run\./).first().waitFor();
+  await p.getByRole('switch', { name: 'Quiet hours' }).click();
+  await p.locator('#quiet-from').waitFor();
+  await shot(p, '26f-automations');
+  await p.getByRole('switch', { name: 'Quiet hours' }).click();
+  await p.getByRole('button', { name: 'Delete Morning heads-up' }).click();
+  await p.getByRole('button', { name: 'Tap again to delete it' }).click();
+  await p.getByRole('button', { name: /^Morning heads-up/ }).waitFor({ state: 'detached' });
+  await tab('List'); // where the next checks expect to start
+  step('adds an automation, switches it on, tests it, and deletes it');
 
   await toChat();
   await p.getByRole('button', { name: 'Record a voice note' }).click();
