@@ -21,6 +21,8 @@ export function useCalls(lyra: Lyra, toast: (message: string) => void) {
   const [opening, setOpening] = useState<string | null>(null);
   const [answerId, setAnswerId] = useState(wanted);
   const answering = useRef(false);
+  /** The history entry for the call that is happening, so hanging up can close it. */
+  const live = useRef('');
   const { ringing, pushKey } = lyra;
 
   useEffect(() => {
@@ -32,7 +34,8 @@ export function useCalls(lyra: Lyra, toast: (message: string) => void) {
     answering.current = true;
     try {
       await unlockAudio();
-      const result = await api<{ opening: string }>('POST', `/api/calls/${ringing.id}/answer`);
+      const result = await api<{ opening: string; call: { id: string } }>('POST', `/api/calls/${ringing.id}/answer`);
+      live.current = result.call.id;
       setOpening(result.opening);
     } catch (error) {
       toast(errorText(error));
@@ -47,6 +50,8 @@ export function useCalls(lyra: Lyra, toast: (message: string) => void) {
 
   const start = useCallback(async () => {
     await unlockAudio();
+    // Only for the history: if this fails the call still goes ahead.
+    live.current = await api<{ call: { id: string } }>('POST', '/api/calls/live').then((r) => r.call.id, () => '');
     setOpening(HELLO);
   }, []);
 
@@ -74,6 +79,11 @@ export function useCalls(lyra: Lyra, toast: (message: string) => void) {
     });
   }, [answerId, ringing, answer]);
 
-  const end = useCallback(() => setOpening(null), []);
+  const end = useCallback(() => {
+    const id = live.current;
+    live.current = '';
+    if (id) api('POST', `/api/calls/${id}/end`).catch(() => {});
+    setOpening(null);
+  }, []);
   return { opening, incoming: opening === null ? ringing : null, start, answer, decline, end };
 }

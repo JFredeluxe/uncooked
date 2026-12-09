@@ -454,9 +454,9 @@ describe('upgrading an older database', () => {
     const db = new DatabaseSync(':memory:');
     migrate(db, { migrations: MIGRATIONS.filter((m) => m.version <= 8) });
     db.prepare('INSERT INTO tasks (id, title, created_at) VALUES (?, ?, ?)').run('t1', 'Old task', 1);
-    const result = migrate(db);
+    const result = migrate(db, { migrations: MIGRATIONS.filter((m) => m.version <= 9) });
     expect(result.applied).toEqual([expect.stringMatching(/^school/)]);
-    expect(result.to).toBe(LATEST_VERSION);
+    expect(result.to).toBe(9);
     expect(db.prepare('SELECT title FROM tasks').get()).toMatchObject({ title: 'Old task' });
     expect(db.prepare('SELECT COUNT(*) AS n FROM school_classes').get()).toEqual({ n: 0 });
 

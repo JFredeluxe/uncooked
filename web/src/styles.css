@@ -835,3 +835,13 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
 .school-guide h4 { margin: 8px 0 4px; font-size: 15px; }
 .school-guide ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 .school-addcard { margin-top: 10px; }
+
+/* Call history */
+.call-entry { display: block; }
+.call-head { text-align: left; background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.call-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.call-detail { padding: 4px 16px 14px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.call-summary { margin: 0; white-space: pre-line; }
+.call-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.call-lines li { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border-radius: 12px; background: var(--bubble); max-width: 92%; }
+.call-lines li.you { align-self: flex-end; }

@@ -346,6 +346,20 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 10,
+    name: 'call history: when a call was picked up and ended, who made it, a note and a summary',
+    up(db) {
+      for (const [column, definition] of [
+        ['started_at', 'INTEGER'],
+        ['ended_at', 'INTEGER'],
+        ['outgoing', 'INTEGER NOT NULL DEFAULT 0'],
+        ['note', "TEXT NOT NULL DEFAULT ''"],
+        ['summary', "TEXT NOT NULL DEFAULT ''"],
+      ] as const) addColumn(db, 'calls', column, definition);
+      db.exec('CREATE INDEX IF NOT EXISTS calls_status_at ON calls(status, at)');
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS.at(-1)!.version;

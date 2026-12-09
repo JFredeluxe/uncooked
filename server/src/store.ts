@@ -12,7 +12,7 @@ import { Spaces, visibleIn, type Space } from './spaces.ts';
 import { migrate, type MigrationResult } from './migrations.ts';
 import { deadline, nextDue, wallIn } from './time.ts';
 import {
-  DEFAULT_ROUTINES, type Action, type Call, type CallKind, type CallStatus, type Device, type Memory,
+  DEFAULT_ROUTINES, type Action, type Call, type CallRecord, type CallKind, type CallStatus, type Device, type Memory,
   type Message, type MessageStatus, type Nudge, type Repeat, type Route, type Routines, type Task, type TaskSource,
   type UsageInput, type UsageSummary,
 } from './types.ts';
@@ -37,7 +37,10 @@ interface TaskRow {
   client_id: string | null; source: TaskSource; source_ref: string | null; space_id: string | null;
 }
 interface DeviceRow { id: string; name: string; created_at: number; last_seen: number }
-interface CallRow { id: string; kind: CallKind; reason: string; at: number; status: CallStatus; created_at: number }
+interface CallRow {
+  id: string; kind: CallKind; reason: string; at: number; status: CallStatus; created_at: number;
+  started_at: number | null; ended_at: number | null; outgoing: number; note: string; summary: string;
+}
 
 const toMessage = (r: MessageRow): Message => ({
   seq: r.seq, id: r.id, role: r.role, text: r.text,
@@ -54,6 +57,9 @@ const toDevice = (r: DeviceRow): Device => ({
 
 const toCall = (r: CallRow): Call => ({
   id: r.id, kind: r.kind, reason: r.reason, at: r.at, status: r.status, createdAt: r.created_at,
+});
+const toCallRecord = (r: CallRow): CallRecord => ({
+  ...toCall(r), outgoing: r.outgoing === 1, startedAt: r.started_at, endedAt: r.ended_at, note: r.note, summary: r.summary,
 });
 
 export class Store {
@@ -543,6 +549,77 @@ export class Store {
   moveCall(id: string, from: CallStatus, to: CallStatus): Call | null {
     const changed = this.db.prepare('UPDATE calls SET status = ? WHERE id = ? AND status = ?').run(to, id, from).changes;
     return changed ? this.getCall(id) : null;
+  }
+
+  // --- call history ---
+
+  /** A call the user placed to Lyra. It is in the history from the moment it starts. */
+  startOutgoingCall(now = Date.now()): CallRecord {
+    const id = randomUUID();
+    this.db
+      .prepare(
+        `INSERT INTO calls (id, kind, reason, at, status, created_at, started_at, outgoing)
+         VALUES (?, '', '', ?, 'answered', ?, ?, 1)`,
+      )
+      .run(id, now, now, now);
+    return this.callRecord(id)!;
+  }
+
+  callRecord(id: string): CallRecord | null {
+    const row = this.db.prepare('SELECT * FROM calls WHERE id = ?').get(id) as CallRow | undefined;
+    return row ? toCallRecord(row) : null;
+  }
+
+  /** Records that a call was picked up. */
+  markCallStarted(id: string, now = Date.now()): void {
+    this.db.prepare('UPDATE calls SET started_at = ? WHERE id = ? AND started_at IS NULL').run(now, id);
+  }
+
+  /** Records the end of a call that was picked up. Null if it was not one, or already ended. */
+  endCall(id: string, now = Date.now()): CallRecord | null {
+    const changed = this.db
+      .prepare(`UPDATE calls SET ended_at = ? WHERE id = ? AND status = 'answered' AND started_at IS NOT NULL AND ended_at IS NULL`)
+      .run(now, id).changes;
+    return changed ? this.callRecord(id) : null;
+  }
+
+  setCallNote(id: string, note: string): void {
+    this.db.prepare('UPDATE calls SET note = ? WHERE id = ?').run(note, id);
+  }
+
+  setCallSummary(id: string, summary: string): CallRecord | null {
+    this.db.prepare('UPDATE calls SET summary = ? WHERE id = ?').run(summary, id);
+    return this.callRecord(id);
+  }
+
+  /** Calls that are over, newest first. Ones still waiting or ringing are not history. */
+  callHistory(limit = 60): CallRecord[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM calls WHERE status IN ('answered', 'declined', 'missed')
+           ORDER BY COALESCE(started_at, at) DESC, created_at DESC LIMIT ?`,
+        )
+        .all(limit) as unknown as CallRow[]
+    ).map(toCallRecord);
+  }
+
+  /** Removes one finished call from the history. The chat messages from it stay. */
+  deleteCallRecord(id: string): boolean {
+    return this.db.prepare(`DELETE FROM calls WHERE id = ? AND status IN ('answered', 'declined', 'missed')`).run(id).changes > 0;
+  }
+
+  clearCallHistory(): number {
+    return Number(this.db.prepare(`DELETE FROM calls WHERE status IN ('answered', 'declined', 'missed')`).run().changes);
+  }
+
+  /** What was said between two moments, oldest first. */
+  messagesBetween(from: number, to: number, limit = 200): Message[] {
+    return (
+      this.db
+        .prepare(`SELECT * FROM messages WHERE created_at >= ? AND created_at <= ? ORDER BY seq LIMIT ?`)
+        .all(from, to, limit) as unknown as MessageRow[]
+    ).map(toMessage);
   }
 
   // --- spend and usage ---

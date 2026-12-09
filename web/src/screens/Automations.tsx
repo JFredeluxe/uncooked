@@ -273,7 +273,7 @@ function QuietHours({ quiet }: { quiet: Quiet }) {
       <div className="row">
         <span className="grow">
           Quiet hours
-          <span className="small muted block">Automations that text or notify wait until these end.</span>
+          <span className="small muted block">Automations that text or notify wait until these end. The daily rundown skips the ring and goes to the chat.</span>
         </span>
         <Switch checked={quiet.on} aria-label="Quiet hours" onCheckedChange={(on) => save({ ...quiet, on })} />
       </div>

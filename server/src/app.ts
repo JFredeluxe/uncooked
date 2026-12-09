@@ -24,6 +24,7 @@ import { MAX_INSTRUCTIONS, MAX_NAME, SPACE_TEMPLATES, SpaceError } from './space
 import { ClassInput, ClassPatch, ItemInput, ItemPatch, SchoolError } from './school.ts';
 import { ApplyScan, MAX_CARDS_AT_ONCE, SchoolService } from './school-service.ts';
 import { GRADES } from './srs.ts';
+import { durationOf, summarizeCall, transcriptOf } from './call-history.ts';
 import { makeCompleter } from './study-gen.ts';
 import { PlanError, Proposals } from './proposals.ts';
 import { Backup, Cloud } from './cloud.ts';
@@ -611,6 +612,56 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
 
   app.delete<{ Params: { id: string } }>('/api/calls/:id', async (request) => {
     if (!calls.cancel(request.params.id)) throw new HttpError(404, 'That call is not waiting any more.');
+    return { ok: true };
+  });
+
+  // --- call history ---
+
+  const OVER = ['answered', 'declined', 'missed'];
+  const finishedCall = (id: string) => {
+    const call = store.callRecord(id);
+    if (!call || !OVER.includes(call.status)) throw new HttpError(404, 'No such call in the history.');
+    return call;
+  };
+  const callView = (call: ReturnType<typeof finishedCall>) => ({ call, seconds: durationOf(call), lines: transcriptOf(store, call).length });
+
+  app.get('/api/calls/history', async () => ({ calls: store.callHistory(60).map(callView) }));
+
+  // Picking up the phone yourself is a call too, so it is kept for the history.
+  app.post('/api/calls/live', async (_request, reply) => reply.status(201).send({ call: calls.startOutgoing() }));
+
+  app.delete('/api/calls/history', async () => ({ removed: store.clearCallHistory() }));
+
+  app.get<{ Params: { id: string } }>('/api/calls/:id', async (request) => {
+    const call = finishedCall(request.params.id);
+    return { ...callView(call), transcript: transcriptOf(store, call) };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/calls/:id/end', async (request) => {
+    const record = store.callRecord(request.params.id);
+    if (!record) throw new HttpError(404, 'No such call.');
+    // Hanging up twice, or from two devices, is fine.
+    return { call: calls.end(request.params.id) ?? record };
+  });
+
+  app.post<{ Params: { id: string } }>(
+    '/api/calls/:id/summary',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (request) => {
+      const call = finishedCall(request.params.id);
+      const lines = transcriptOf(store, call);
+      if (lines.length === 0) throw new HttpError(409, 'Nothing was said on that call, so there is nothing to summarise.');
+      const summary = await summarizeCall(makeCompleter({ store, models, config }, 'call', { kind: 'call', for: 'call summaries' }), lines);
+      const saved = store.setCallSummary(call.id, summary);
+      hub.broadcast({ type: 'call', call: saved!, upcoming: calls.upcoming() });
+      return { call: saved };
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>('/api/calls/:id/record', async (request) => {
+    finishedCall(request.params.id);
+    store.deleteCallRecord(request.params.id);
+    hub.broadcast({ type: 'calls', upcoming: calls.upcoming() });
     return { ok: true };
   });
 

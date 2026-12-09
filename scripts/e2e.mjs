@@ -23,6 +23,8 @@ const provider = await startFakeProvider({
       return "two things coming up:\n\n- **Econ quiz**, tomorrow at 10\n- **Bio lab report**, Friday at 11:59 PM\n\nwant a study block for tonight?";
     }
     if (/^yo/.test(text)) return "hey! what's on your plate this week?";
+    // A call summary is only written when asked for.
+    if (/^Summarise this call/.test(text)) return '- talked about what is due this week\n- nothing to do after';
     // School Mode asks for flashcards. One quote is real and one is made up, which has to be thrown away.
     if (/flashcards for the class/.test(text)) {
       return JSON.stringify({ cards: [
@@ -427,6 +429,24 @@ try {
   await p.getByRole('switch', { name: 'Daily rundown call' }).click();
   await p.getByRole('button', { name: 'Skip call: your daily rundown' }).waitFor({ state: 'detached' });
   step('remembers things and manages routines');
+
+  // Call history: the calls above are listed, a transcript opens, a summary is written on request, and an entry can go.
+  const youCalled = p.getByRole('button', { name: /^You called Lyra/ }).first();
+  await youCalled.waitFor();
+  await p.getByRole('button', { name: /^Lyra called about your econ quiz/ }).waitFor();
+  await p.getByRole('button', { name: /^Declined: Lyra called about rent/ }).waitFor();
+  await youCalled.click();
+  const said = p.getByRole('list', { name: 'What was said' });
+  await said.getByText('what is due this week', { exact: true }).waitFor();
+  await said.getByText('you said: what is due this week', { exact: true }).waitFor();
+  assert.equal(provider.seen.filter((r) => /Summarise this call/.test(JSON.stringify(r.body))).length, 0, 'no summary until asked');
+  await p.getByRole('button', { name: 'Summarise' }).click();
+  await p.getByText('- talked about what is due this week').waitFor();
+  await shot(p, '25b-call-history');
+  await p.getByRole('button', { name: 'Remove from history: You called Lyra' }).click();
+  await p.getByRole('button', { name: 'Remove?' }).click();
+  await p.getByRole('button', { name: /^You called Lyra/ }).waitFor({ state: 'detached' });
+  step('lists past calls, shows what was said, and summarises only when asked');
 
   await tab('List');
   await addTask('Take out trash', 3, 'weekly');

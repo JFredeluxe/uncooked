@@ -124,6 +124,18 @@ export interface Call {
   createdAt: number;
 }
 
+/** A call after the fact: when it was picked up and ended, and anything worth keeping about it. */
+export interface CallRecord extends Call {
+  /** True when the user phoned Lyra, false when Lyra rang them. */
+  outgoing: boolean;
+  startedAt: number | null;
+  endedAt: number | null;
+  /** Why it did not ring, if it was held back. */
+  note: string;
+  /** What the call was about, written on request. */
+  summary: string;
+}
+
 /** One request to a model or a voice service, kept so spending can be explained. */
 export interface UsageInput {
   kind: string;

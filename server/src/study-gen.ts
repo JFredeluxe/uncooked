@@ -19,10 +19,13 @@ export interface Excerpt {
 export type Completer = (messages: ChatMessage[]) => Promise<string>;
 
 /** Makes the function that asks the owner's chosen model for one reply, counted against their spending cap. */
-export function makeCompleter(deps: { store: Store; models: Models; config: Config }, source: string): Completer {
+export function makeCompleter(
+  deps: { store: Store; models: Models; config: Config }, source: string, options: { kind?: string; for?: string } = {},
+): Completer {
+  const kind = options.kind ?? 'study';
   return async (messages) => {
     const model = await deps.models.selected();
-    if (!model) throw new ProviderError('Add your Mistral or OpenRouter key under You, then Setup, to make study material.');
+    if (!model) throw new ProviderError(`Add your Mistral or OpenRouter key under You, then Setup, to make ${options.for ?? 'study material'}.`);
     guardSpend(deps.store, 'working');
     const apiKey = deps.store.getKey(model.route);
     if (!apiKey) throw new ProviderError("That model's API key is missing. Check You, then Setup.");
@@ -37,13 +40,13 @@ export function makeCompleter(deps: { store: Store; models: Models; config: Conf
         ? 0
         : (done.usage.input * model.input + done.usage.output * model.output) / 1_000_000;
       deps.store.recordUsage({
-        kind: 'study', route: model.route, model: model.id, ms: Date.now() - started, source,
+        kind, route: model.route, model: model.id, ms: Date.now() - started, source,
         inputTokens: done.usage?.input ?? 0, outputTokens: done.usage?.output ?? 0,
         usd: done.usage ? (done.usage.cost ?? guess) : 0, estimated: !done.usage || done.usage.cost === null,
       });
       return done.text;
     } catch (error) {
-      deps.store.recordUsage({ kind: 'study', route: model.route, model: model.id, ok: false, ms: Date.now() - started, source });
+      deps.store.recordUsage({ kind, route: model.route, model: model.id, ok: false, ms: Date.now() - started, source });
       throw error;
     }
   };

@@ -12,6 +12,7 @@ import { Icon } from '../icons.tsx';
 import { installer, isInstalled } from '../install.ts';
 import type { Call, Catalog, CookedSettings, Device, Keys, Memory, Route, Routines, Space, Spend } from '../types.ts';
 import { AutomationsManager } from './Automations.tsx';
+import { CallHistory } from './CallHistory.tsx';
 import { SpacesManager } from './Spaces.tsx';
 import { VaultManager } from './Vault.tsx';
 import { BackupStatus, BudgetNotice, Usage } from './Usage.tsx';
@@ -760,6 +761,7 @@ interface Props {
   catalog: Catalog | null;
   reloadCatalog: () => Promise<void>;
   devicesRevision: number;
+  callsRevision: number;
   automationsRevision: number;
   vaultRevision: number;
   activeSpace: string | null;
@@ -774,7 +776,7 @@ interface Props {
 }
 
 export function You({
-  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, automationsRevision, vaultRevision, activeSpace, pushKey, upcomingCalls, memories, pendingMemories, autoMemory, cooked, spaces, routines,
+  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, automationsRevision, vaultRevision, callsRevision, activeSpace, pushKey, upcomingCalls, memories, pendingMemories, autoMemory, cooked, spaces, routines,
 }: Props) {
   const toast = useToast();
   const clear = () =>
@@ -815,6 +817,11 @@ export function You({
               <h2>Calls</h2>
               <Calls pushKey={pushKey} upcoming={upcomingCalls} />
               <p className="small muted note">Calls and voice notes use your Mistral key, or OpenRouter without one.</p>
+            </section>
+            <section>
+              <h2>Call history</h2>
+              <CallHistory revision={callsRevision} />
+              <p className="small muted note">What was said comes from your chat. A summary uses your model once, only when you ask.</p>
             </section>
           </>
         )}

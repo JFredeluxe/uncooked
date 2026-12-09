@@ -1,10 +1,12 @@
 // Lyra ringing you. Calls wait in the database until their time, ring every
 // device, and end up answered, declined or missed.
+import { inQuietHours } from './automation-engine.ts';
+import { DEFAULT_QUIET, type Quiet } from './automations.ts';
 import type { Hub } from './hub.ts';
 import { rundown } from './rundown.ts';
 import type { Store } from './store.ts';
 import { nextTimeOfDay } from './time.ts';
-import type { Call, Routines } from './types.ts';
+import type { Call, CallRecord, Routines } from './types.ts';
 
 export const RING_MS = 45_000;
 /** A call that came due while the server was off still rings if it is this fresh. */
@@ -141,13 +143,47 @@ export class CallCenter {
     for (const call of this.upcoming()) {
       if (call.at > now) break;
       if (now - call.at > LATE_MS) this.miss(call.id, 'scheduled');
+      else if (call.kind === 'daily' && this.quiet(now)) this.hold(call.id);
       else if (!this.ringing()) this.ring(call.id);
     }
+  }
+
+  /**
+   * Quiet hours keep Lyra's own rundown from ringing. A call the user asked for
+   * (a reminder, a lock-in ending) still rings: they chose that moment.
+   */
+  private quiet(now: number): boolean {
+    return inQuietHours(this.store.getSetting<Quiet>('automationQuiet', DEFAULT_QUIET), now, this.store.timeZone());
+  }
+
+  /** Puts the rundown in the chat instead of ringing, and does not buzz any phone. */
+  private hold(id: string): void {
+    const call = this.store.moveCall(id, 'scheduled', 'missed');
+    if (!call) return;
+    this.store.setCallNote(id, 'Quiet hours were on, so it did not ring. The rundown is in the chat.');
+    this.hub.broadcast({ type: 'call', call, upcoming: this.upcoming() });
+    this.touch();
+    this.post(openingLine(call, this.store));
+  }
+
+  /** The user phoned Lyra. Kept so it shows up in the history. */
+  startOutgoing(): CallRecord {
+    const record = this.store.startOutgoingCall();
+    this.hub.broadcast({ type: 'call', call: record, upcoming: this.upcoming() });
+    return record;
+  }
+
+  /** Called when either side hangs up. */
+  end(id: string): CallRecord | null {
+    const record = this.store.endCall(id);
+    if (record) this.hub.broadcast({ type: 'call', call: record, upcoming: this.upcoming() });
+    return record;
   }
 
   answer(id: string): (Call & { opening: string }) | null {
     const call = this.settle(id, 'answered');
     if (!call) return null;
+    this.store.markCallStarted(call.id);
     this.store.setSetting('lastCall', { reason: call.reason, answeredAt: Date.now() });
     // Remembered, so the screen and the chat say exactly the same thing.
     const opening = openingLine(call, this.store);
