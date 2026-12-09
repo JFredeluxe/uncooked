@@ -10,7 +10,9 @@ services:
     plan: free
     region: virginia
     buildCommand: npm ci --include=dev && npm run build
-    startCommand: npm start
+    # Node directly, not through npm, so the shutdown signal reaches it and the
+    # last changes get saved.
+    startCommand: node --disable-warning=ExperimentalWarning server/dist/index.js
     healthCheckPath: /api/health
     # Pushing to GitHub does not redeploy. Press "Manual Deploy" to update.
     autoDeployTrigger: "off"
