@@ -86,22 +86,36 @@ your key under **Admin**. Never put API keys in a file in this folder.
 `localhost` only works on that computer. For your phone and other devices, pick
 one of the options below.
 
-## Try it in the cloud (no computer of yours)
+## Run it in the cloud (no computer of yours)
+
+Render (free) runs Lyra. Supabase (free) keeps your data.
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/JFredeluxe/uncooked)
 
-**Read this first.** Render's free tier does not keep files. Whenever the service
-restarts, redeploys or goes to sleep, **everything is wiped**: chats, tasks,
-memory, API keys and paired devices. Use it to try Uncooked, not to store
-anything you need.
+1. In [Supabase](https://supabase.com/dashboard), open your project and copy the
+   **Project URL** and a **secret key** (`sb_secret_…`, under Project Settings →
+   API Keys).
+2. Press the button, sign in to Render with GitHub, and paste those two into
+   `SUPABASE_URL` and `SUPABASE_SECRET_KEY`. No card needed. Never put the secret
+   key anywhere else.
+3. When the deploy finishes, open the service's **Logs** and find the setup code.
+4. Open the `https://….onrender.com` address (or type it into the Android app),
+   enter the code, then add your Mistral or OpenRouter key under **Admin**.
 
-1. Press the button, sign in to Render with GitHub, and confirm. No card needed.
-2. When the deploy finishes, open the service's **Logs** and find the setup code.
-3. Open the `https://….onrender.com` address (or type it into the Android app),
-   enter the code, then add your key under **Admin**.
+How it behaves:
 
-It sleeps after 15 minutes without visitors and takes about a minute to wake.
-The Android app with calls turned on checks in often enough to keep it awake.
+- Data is copied to a private `uncooked` storage bucket a few seconds after it
+  changes, and brought back when the server starts. API keys are encrypted with
+  the `SECRET_KEY` that Render made; chats and photos are protected by the bucket
+  being private. If you delete the Render service, keep a note of that value or
+  you will need to enter your API keys again.
+- It sleeps after 15 minutes without visitors and takes about a minute to wake.
+  Reminders and calls can't fire while it sleeps, so turn on calls in the Android
+  app: it checks in often enough to keep it awake.
+- Locked out (for example after reinstalling the app)? Restart the service in
+  Render. Every start prints a new setup code in the Logs.
+- Supabase pauses free projects after a week without activity. If the server
+  won't start, check that the project is running.
 
 ## Option A: a free public address from your computer
 

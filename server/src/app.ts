@@ -9,6 +9,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { CallCenter } from './calls.ts';
 import { ChatEngine } from './chat.ts';
+import { Backup, Cloud } from './cloud.ts';
 import type { Config } from './config.ts';
 import { Vault } from './crypto.ts';
 import { Hub } from './hub.ts';
@@ -130,11 +131,21 @@ function setSession(request: FastifyRequest, reply: FastifyReply, token: string)
 
 export async function buildApp(config: Config, overrides: { sendPush?: Send; ringMs?: number } = {}) {
   mkdirSync(config.dataDir, { recursive: true });
+  const cloud = config.supabase ? new Cloud(config.supabase.url, config.supabase.key) : null;
+  if (cloud && !config.secretKey) {
+    // A key kept on disk would vanish with the disk, taking the saved API keys with it.
+    throw new Error('Set SECRET_KEY as well when using Supabase.');
+  }
+  await cloud?.restore(config.dataDir);
   const store = new Store(config.dataDir, new Vault(config.dataDir, config.secretKey));
   store.recoverInterrupted();
   const hub = new Hub();
   const models = new Models(config, store);
-  const images = new Images(config.dataDir, store);
+  const images = new Images(config.dataDir, store, cloud);
+  const backup = cloud ? new Backup(cloud, store.db, config.dataDir) : null;
+  // Saving once now means a key that can read but not write fails at startup.
+  await backup?.flush();
+  backup?.start(config.backupMs);
   const engine = new ChatEngine(config, store, models, images, hub);
   const voice = new Voice(config, store);
   const calls = new CallCenter(store, hub, overrides.ringMs);
@@ -619,6 +630,8 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   });
   app.addHook('onClose', async () => {
     await engine.idle();
+    backup?.stop();
+    await backup?.flush().catch((error: Error) => console.error(`Last backup failed: ${error.message}`));
     store.close();
   });
 

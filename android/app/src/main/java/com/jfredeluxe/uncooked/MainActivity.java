@@ -17,6 +17,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.InputType;
@@ -186,7 +187,7 @@ public class MainActivity extends Activity {
                 Ui.row(this, 8));
 
         EditText address = new EditText(this);
-        address.setHint("https://my-pc.tailnet.ts.net");
+        address.setHint("https://uncooked-xxxx.onrender.com");
         address.setSingleLine();
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);
@@ -225,16 +226,22 @@ public class MainActivity extends Activity {
         int hash = typed.indexOf("#pair=");
         String pair = hash < 0 ? "" : typed.substring(hash + 6).trim().replaceAll("[^A-Za-z0-9-]", "");
         button.setEnabled(false);
-        status.setText("Looking for your server…");
+        // A free cloud server sleeps when unused and takes about a minute to wake.
+        boolean sleeper = origin.endsWith(".onrender.com");
+        status.setText(sleeper ? "Waking Lyra up… this can take a minute." : "Looking for your server…");
+        long giveUp = SystemClock.elapsedRealtime() + (sleeper ? 120_000 : 0);
         new Thread(() -> {
             boolean found = false;
-            try {
-                HttpURLConnection check = Server.open(origin + "/api/health", "GET", null, 10_000);
-                Server.Reply reply = Server.read(check);
-                found = reply.status == 200 && reply.body.contains("\"ok\"");
-            } catch (Exception ignored) {
-                // reported below
-            }
+            do {
+                try {
+                    HttpURLConnection check = Server.open(origin + "/api/health", "GET", null, sleeper ? 60_000 : 10_000);
+                    Server.Reply reply = Server.read(check);
+                    found = reply.status == 200 && reply.body.contains("\"ok\"");
+                } catch (Exception ignored) {
+                    // tried again while there is time, then reported below
+                }
+                if (!found && sleeper) SystemClock.sleep(3_000);
+            } while (!found && SystemClock.elapsedRealtime() < giveUp);
             boolean ok = found;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;

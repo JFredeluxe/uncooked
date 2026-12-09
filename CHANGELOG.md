@@ -16,7 +16,8 @@ New
   for Call, Lock in and Your list, and reminder notifications
 - **Backup:** download your data from Admin
 - A free public address in one double-click (`go-online-windows.bat`)
-- A one-click cloud trial on Render (free tier; it does not keep data)
+- Run it with no computer of yours: one-click deploy on Render's free tier, with
+  your data kept in Supabase
 
 Changed
 
@@ -27,8 +28,8 @@ Changed
 Updating from the alpha: your data carries over. On Android, remove the alpha app
 first, then install 1.0 and pair again.
 
-Known limits: tested with a stand-in for Mistral and OpenRouter and on an
-Android emulator, not with real keys or on a real phone.
+Known limits: tested with stand-ins for Mistral, OpenRouter and Supabase and on
+an Android emulator, not with real keys, a real Render deploy or a real phone.
 
 ## Alpha 0.1 (0.1.0-alpha)
 

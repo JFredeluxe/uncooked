@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { Cloud } from './cloud.ts';
 import type { Store } from './store.ts';
 
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -19,16 +20,19 @@ export function sniffImage(data: Buffer): string | null {
 export class Images {
   private readonly dir: string;
   private readonly store: Store;
+  private readonly cloud: Cloud | null;
 
-  constructor(dataDir: string, store: Store) {
+  constructor(dataDir: string, store: Store, cloud: Cloud | null = null) {
     this.dir = path.join(dataDir, 'images');
     this.store = store;
+    this.cloud = cloud;
     mkdirSync(this.dir, { recursive: true });
   }
 
   async save(data: Buffer, mime: string): Promise<string> {
     const id = this.store.addImage(mime);
     await writeFile(path.join(this.dir, id), data, { mode: 0o600 });
+    await this.cloud?.upload(`images/${id}`, data);
     return id;
   }
 
@@ -36,10 +40,15 @@ export class Images {
   async read(id: string): Promise<{ data: Buffer; mime: string } | null> {
     const mime = this.store.imageMime(id);
     if (!mime) return null;
+    const file = path.join(this.dir, id);
     try {
-      return { data: await readFile(path.join(this.dir, id)), mime };
+      return { data: await readFile(file), mime };
     } catch {
-      return null;
+      // After a restart on a wiped disk, photos come back one at a time as they're needed.
+      const data = await this.cloud?.download(`images/${id}`).catch(() => null);
+      if (!data) return null;
+      await writeFile(file, data, { mode: 0o600 });
+      return { data, mime };
     }
   }
 
@@ -50,5 +59,6 @@ export class Images {
 
   async remove(ids: string[]): Promise<void> {
     await Promise.all(ids.map((id) => unlink(path.join(this.dir, id)).catch(() => {})));
+    await this.cloud?.remove(ids.map((id) => `images/${id}`)).catch((error: Error) => console.error(error.message));
   }
 }
