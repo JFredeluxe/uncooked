@@ -16,6 +16,9 @@ import {
   AUTOMATION_TEMPLATES, AutomationError, AutomationInput, AutomationPatch, DEFAULT_QUIET, QuietSchema, type Quiet,
 } from './automations.ts';
 import { DEFAULT_COOKED, type CookedSettings } from './cooked.ts';
+import { CATEGORIES, DEFAULT_LIMIT_MB, LibraryError, MIN_LIMIT_MB } from './library.ts';
+import { loadPdfReader } from './library-pdf.ts';
+import type { PdfReader } from './library-extract.ts';
 import { MEMORY_KINDS } from './memory.ts';
 import { MAX_INSTRUCTIONS, MAX_NAME, SPACE_TEMPLATES, SpaceError } from './spaces.ts';
 import { PlanError, Proposals } from './proposals.ts';
@@ -59,6 +62,25 @@ const repeat = z.enum(REPEATS as [Repeat, ...Repeat[]]);
 const timeZone = z.string().max(60).optional();
 
 const Bodies = {
+  vaultPatch: z.object({
+    name: z.string().trim().min(1).max(120).optional(),
+    category: z.string().trim().max(30).optional(),
+    tags: z.array(z.string().max(40)).max(20).optional(),
+    spaceId: z.string().max(64).nullable().optional(),
+  }),
+  vaultLimit: z.object({ mb: z.number().int().min(MIN_LIMIT_MB).max(100_000) }),
+  vaultSearch: z.object({
+    q: z.string().max(200).default(''),
+    category: z.string().max(30).optional(),
+    tag: z.string().max(24).optional(),
+    kind: z.enum(['pdf', 'docx', 'txt', 'md', 'image']).optional(),
+  }),
+  vaultUpload: z.object({
+    name: z.string().trim().min(1).max(200),
+    category: z.string().max(30).optional(),
+    tags: z.string().max(300).optional(),
+    space: z.string().max(64).optional(),
+  }),
   automation: AutomationInput,
   automationPatch: AutomationPatch,
   quiet: QuietSchema,
@@ -200,7 +222,7 @@ function setSession(request: FastifyRequest, reply: FastifyReply, token: string)
   });
 }
 
-export async function buildApp(config: Config, overrides: { sendPush?: Send; ringMs?: number } = {}) {
+export async function buildApp(config: Config, overrides: { sendPush?: Send; ringMs?: number; pdfReader?: PdfReader | null } = {}) {
   mkdirSync(config.dataDir, { recursive: true });
   if (config.supabase && !config.secretKey) {
     // A key kept on disk would vanish with the disk, taking the saved API keys with it.
@@ -213,6 +235,9 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   await cloud?.restore(config.dataDir);
   const store = new Store(config.dataDir, new Vault(config.dataDir, config.secretKey, config.previousSecretKey));
   store.recoverInterrupted();
+  store.library.useCloud(cloud);
+  // null means "pretend there is no PDF reader" (tests); undefined means "use the real one if it is installed".
+  store.library.usePdfReader(overrides.pdfReader === null ? undefined : (overrides.pdfReader ?? (await loadPdfReader())));
   const hub = new Hub();
   const models = new Models(config, store);
   const images = new Images(config.dataDir, store, cloud);
@@ -300,6 +325,11 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
     { parseAs: 'buffer', bodyLimit: MAX_IMAGE_BYTES },
     (_request, payload, done) => done(null, payload),
+  );
+
+  // Documents for the Vault arrive as plain bytes, with the name in the address.
+  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: config.vaultFileBytes }, (_request, payload, done) =>
+    done(null, payload),
   );
 
   app.addContentTypeParser('audio/wav', { parseAs: 'buffer', bodyLimit: MAX_AUDIO_BYTES }, (_request, payload, done) =>
@@ -903,6 +933,91 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
       },
     });
   }
+  // --- vault ---
+
+  const MB = 1024 * 1024;
+  const vaultLimit = () => Math.min(store.getSetting('vaultLimitMb', DEFAULT_LIMIT_MB) * MB, config.vaultMaxBytes);
+  const vaultState = () => ({
+    docs: store.library.list(),
+    usage: { ...store.library.usage(), limit: vaultLimit(), ceiling: config.vaultMaxBytes, fileMax: config.vaultFileBytes },
+    canReadPdf: store.library.canReadPdf,
+    categories: CATEGORIES,
+  });
+  const announceVault = () => hub.broadcast({ type: 'vault' });
+  const vaultCall = async <T>(fn: () => Promise<T> | T): Promise<T> => {
+    try {
+      return await fn();
+    } catch (error) {
+      if (error instanceof LibraryError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
+  };
+
+  app.get('/api/vault', async () => vaultState());
+
+  app.get('/api/vault/search', async (request) => {
+    const found = query(Bodies.vaultSearch, request);
+    return store.library.search(found.q, { ...found, limit: 10, visible: (space) => store.inScope(space) });
+  });
+
+  app.put('/api/vault/limit', async (request) => {
+    const { mb } = body(Bodies.vaultLimit, request);
+    store.setSetting('vaultLimitMb', Math.min(mb, Math.floor(config.vaultMaxBytes / MB)));
+    announceVault();
+    return vaultState();
+  });
+
+  app.post('/api/vault', { bodyLimit: config.vaultFileBytes, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (request, reply) => {
+    const data = request.body;
+    if (!Buffer.isBuffer(data)) throw new HttpError(415, 'Send the file as raw bytes.');
+    const upload = query(Bodies.vaultUpload, request);
+    if (upload.space && upload.space !== 'none' && !store.spaces.get(upload.space)) throw new HttpError(404, 'That space does not exist.');
+    const spaceId = upload.space === 'none' ? null : (upload.space ?? store.activeSpace());
+    const result = await vaultCall(() =>
+      store.library.add(
+        { name: upload.name, data, spaceId, category: upload.category, tags: upload.tags?.split(',') },
+        { fileBytes: config.vaultFileBytes, totalBytes: vaultLimit() },
+      ),
+    );
+    if (result.status === 'duplicate') return reply.status(200).send({ doc: result.doc, duplicate: true });
+    announceVault();
+    return reply.status(201).send({ doc: result.doc, duplicate: false, sameTextAs: result.sameTextAs });
+  });
+
+  app.get<{ Params: { id: string } }>('/api/vault/:id', async (request) => {
+    const doc = store.library.get(request.params.id);
+    if (!doc) throw new HttpError(404, 'No such document.');
+    return { doc, preview: store.library.preview(doc.id) };
+  });
+
+  app.get<{ Params: { id: string } }>('/api/vault/:id/file', async (request, reply) => {
+    const file = await store.library.readFile(request.params.id);
+    if (!file) throw new HttpError(404, 'That file is not here any more.');
+    const download = encodeURIComponent(file.doc.name);
+    // Files are never opened inside the app's own page: they download, or (pictures) display.
+    return reply
+      .header('content-security-policy', "default-src 'none'; img-src 'self' data:; sandbox")
+      .header('content-disposition', `${file.doc.kind === 'image' ? 'inline' : 'attachment'}; filename*=UTF-8''${download}`)
+      .header('cache-control', 'private, max-age=3600')
+      .type(file.doc.kind === 'image' ? file.doc.mime : 'application/octet-stream')
+      .send(file.data);
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/vault/:id', async (request) => {
+    const patch = body(Bodies.vaultPatch, request);
+    if (patch.spaceId && !store.spaces.get(patch.spaceId)) throw new HttpError(404, 'That space does not exist.');
+    const doc = store.library.update(request.params.id, patch);
+    if (!doc) throw new HttpError(404, 'No such document.');
+    announceVault();
+    return { doc };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/vault/:id', async (request) => {
+    if (!(await store.library.remove(request.params.id))) throw new HttpError(404, 'No such document.');
+    announceVault();
+    return { ok: true };
+  });
+
   // --- automations ---
 
   const automationState = () => ({

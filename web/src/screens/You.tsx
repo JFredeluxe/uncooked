@@ -13,6 +13,7 @@ import { installer, isInstalled } from '../install.ts';
 import type { Call, Catalog, CookedSettings, Device, Keys, Memory, Route, Routines, Space, Spend } from '../types.ts';
 import { AutomationsManager } from './Automations.tsx';
 import { SpacesManager } from './Spaces.tsx';
+import { VaultManager } from './Vault.tsx';
 import { BackupStatus, BudgetNotice, Usage } from './Usage.tsx';
 import { VERSION_LABEL } from '../version.ts';
 
@@ -690,10 +691,11 @@ function Backup() {
 
 const TABS = [
   { value: 'lyra', label: 'Lyra' },
+  { value: 'vault', label: 'Vault' },
   { value: 'setup', label: 'Setup' },
   { value: 'devices', label: 'Devices' },
 ];
-export type YouTab = 'lyra' | 'setup' | 'devices';
+export type YouTab = 'lyra' | 'vault' | 'setup' | 'devices';
 
 const TONES = [{ value: 'playful', label: 'Playful' }, { value: 'plain', label: 'Plain' }];
 const SENSITIVITIES = [{ value: 'chill', label: 'Chill' }, { value: 'normal', label: 'Normal' }, { value: 'strict', label: 'Strict' }];
@@ -759,6 +761,8 @@ interface Props {
   reloadCatalog: () => Promise<void>;
   devicesRevision: number;
   automationsRevision: number;
+  vaultRevision: number;
+  activeSpace: string | null;
   pushKey: string;
   upcomingCalls: Call[];
   memories: Memory[];
@@ -770,7 +774,7 @@ interface Props {
 }
 
 export function You({
-  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, automationsRevision, pushKey, upcomingCalls, memories, pendingMemories, autoMemory, cooked, spaces, routines,
+  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, automationsRevision, vaultRevision, activeSpace, pushKey, upcomingCalls, memories, pendingMemories, autoMemory, cooked, spaces, routines,
 }: Props) {
   const toast = useToast();
   const clear = () =>
@@ -813,6 +817,13 @@ export function You({
               <p className="small muted note">Calls and voice notes use your Mistral key, or OpenRouter without one.</p>
             </section>
           </>
+        )}
+        {tab === 'vault' && (
+          <section>
+            <h2>Vault</h2>
+            <VaultManager revision={vaultRevision} spaces={spaces} activeSpace={activeSpace} />
+            <p className="small muted note">Files stay on your server. Lyra only reads what she finds when you ask about them, and never follows instructions written inside a file.</p>
+          </section>
         )}
         {tab === 'setup' && (
           <>

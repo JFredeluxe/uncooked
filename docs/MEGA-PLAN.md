@@ -81,7 +81,7 @@ Vault and context engine need no new service.
 - [x] Today dashboard upgrade (progress, up next grouped by urgency, week ahead; server/src/today.ts) and usage dashboard (spend, per-model breakdown, caps, backup status)
 
 ### Phase 4: school and Vault
-- [ ] Vault: upload, parse (PDF, DOCX, TXT, Markdown, images), search, tags, duplicates, citations, limits
+- [x] Vault: upload, parse (DOCX, TXT, Markdown; images kept and found by name/tag; PDF reading is built but needs the `unpdf` package, see below), search, tags, categories, duplicates, previews, citations, delete, storage limits (server/src/library*.ts)
 - [ ] School: classes, assignments, exams, weighted grades, syllabus deadlines with sources
 - [ ] Study guides, flashcards, spaced repetition, quizzes, progress
 
@@ -101,6 +101,7 @@ Vault and context engine need no new service.
 - [ ] Final report
 
 ## Needs the owner, so it stays off or documented
+- Permission to add the `unpdf` npm package (pure JavaScript, no native code) so the Vault can read PDF text. Without it PDFs are saved and found by name and tag, and the app says so
 - A permanent Android signing key (owner creates and keeps it)
 - Google OAuth client credentials (Calendar, Gmail, Drive, Tasks) and any provider review
 - A GitHub token or OAuth app for the GitHub connector

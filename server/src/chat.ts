@@ -66,6 +66,11 @@ export class ChatEngine {
   }
 
   /** "answeredSeq" is the newest user message that has had (or been refused) a reply. */
+  /** How many Vault documents are in view in the space they are in. */
+  private vaultCount(): number {
+    return this.store.library.list().filter((d) => this.store.inScope(d.spaceId)).length;
+  }
+
   private hasUnanswered(): boolean {
     return this.store.latestUserSeq() > this.store.getSetting('answeredSeq', 0);
   }
@@ -143,7 +148,9 @@ export class ChatEngine {
         try {
           completion = await streamCompletion({
             route: model.route, baseUrl, apiKey, model: model.id, messages,
-            tools: model.tools && round < MAX_TOOL_ROUNDS ? toolDefinitions({ autoMemory: this.store.getSetting('autoMemory', 'on') }) : undefined,
+            tools: model.tools && round < MAX_TOOL_ROUNDS
+              ? toolDefinitions({ autoMemory: this.store.getSetting('autoMemory', 'on'), vault: this.vaultCount() > 0 })
+              : undefined,
             signal: abort.signal,
             onText: (delta) => {
               if (needsBreak) text += '\n\n';
@@ -262,6 +269,7 @@ export class ChatEngine {
           hidden: { tasks: picked.tasksHidden, memories: picked.memoriesHidden },
           routines: this.store.routines(),
           space: this.store.currentSpace(),
+          vault: this.vaultCount() > 0 ? { count: this.vaultCount() } : null,
           voice: onCall ? { calledAbout } : undefined,
         }),
       },

@@ -15,6 +15,7 @@ const LEGACY = 'lyra.db.gz';
 const HISTORY = 'history/';
 const KEEP_HISTORY = 7;
 const IMAGES_SEALED = 'images-enc/';
+const VAULT_SEALED = 'vault-enc/';
 const IMAGES_LEGACY = 'images/';
 const AAD_DB = 'lyra.db';
 const TIMEOUT_MS = 30_000;
@@ -146,6 +147,18 @@ export class Cloud {
 
   async putImage(id: string, data: Buffer): Promise<void> {
     await this.putSealed(`${IMAGES_SEALED}${id}`, data, `image:${id}`);
+  }
+
+  async putVault(id: string, data: Buffer): Promise<void> {
+    await this.putSealed(`${VAULT_SEALED}${id}`, data, `vault:${id}`);
+  }
+
+  async getVault(id: string): Promise<Buffer | null> {
+    return this.getSealed(`${VAULT_SEALED}${id}`, `vault:${id}`);
+  }
+
+  async removeVault(ids: string[]): Promise<void> {
+    await this.remove(ids.map((id) => `${VAULT_SEALED}${id}`));
   }
 
   /** Sealed copy first; a photo saved by Uncooked 2.0 is still found, and locked on the way. */

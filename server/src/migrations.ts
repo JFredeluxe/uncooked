@@ -219,6 +219,49 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 8,
+    name: 'vault: uploaded documents, their text in pieces, and full-text search over them',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS vault_docs (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          mime TEXT NOT NULL,
+          bytes INTEGER NOT NULL,
+          sha256 TEXT NOT NULL,
+          text_sha TEXT,
+          pages INTEGER,
+          chars INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          warnings TEXT NOT NULL DEFAULT '[]',
+          category TEXT NOT NULL DEFAULT '',
+          tags TEXT NOT NULL DEFAULT '[]',
+          space_id TEXT,
+          created_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS vault_docs_sha ON vault_docs(sha256);
+        CREATE INDEX IF NOT EXISTS vault_docs_space ON vault_docs(space_id);
+        CREATE TABLE IF NOT EXISTS vault_chunks (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          doc_id TEXT NOT NULL,
+          ord INTEGER NOT NULL,
+          page INTEGER,
+          text TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS vault_chunks_doc ON vault_chunks(doc_id, ord);
+        CREATE VIRTUAL TABLE IF NOT EXISTS vault_fts USING fts5(chunk_id UNINDEXED, text, tokenize = 'porter unicode61');
+        CREATE TRIGGER IF NOT EXISTS vault_chunks_ai AFTER INSERT ON vault_chunks BEGIN
+          INSERT INTO vault_fts (chunk_id, text) VALUES (new.id, new.text);
+        END;
+        CREATE TRIGGER IF NOT EXISTS vault_chunks_ad AFTER DELETE ON vault_chunks BEGIN
+          DELETE FROM vault_fts WHERE chunk_id = old.id;
+        END;
+      `);
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS.at(-1)!.version;

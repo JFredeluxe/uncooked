@@ -535,6 +535,27 @@ try {
   await tab('List'); // where the next checks expect to start
   step('adds an automation, switches it on, tests it, and deletes it');
 
+  // Vault: add a file, find words inside it, open it, then delete it.
+  await tab('You');
+  await section('Vault');
+  await p.locator('#vault-files').setInputFiles({
+    name: 'Bio notes.txt', mimeType: 'text/plain',
+    buffer: Buffer.from('Mitochondria produce energy for the cell.\n\nRibosomes build proteins from amino acids.'),
+  });
+  await p.getByText('Added Bio notes.txt').waitFor();
+  const search = p.getByLabel('Search your files');
+  await search.fill('proteins');
+  await p.getByRole('list', { name: 'Search results' }).getByText('Bio notes.txt').waitFor();
+  await search.fill('');
+  await p.getByRole('button', { name: /^Bio notes\.txt/, expanded: false }).click();
+  await p.getByLabel('Start of Bio notes.txt').waitFor();
+  await shot(p, '26h-vault');
+  await p.getByRole('button', { name: 'Delete Bio notes.txt' }).click();
+  await p.getByRole('button', { name: 'Tap again to delete the file' }).click();
+  await p.getByRole('button', { name: /^Bio notes\.txt/ }).waitFor({ state: 'detached' });
+  await tab('List'); // where the next checks expect to start
+  step('adds a file to the Vault, searches inside it, and deletes it');
+
   await toChat();
   await p.getByRole('button', { name: 'Record a voice note' }).click();
   await p.getByRole('button', { name: 'Done talking' }).and(p.locator(':enabled')).waitFor();

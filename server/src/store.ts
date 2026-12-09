@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { hashToken, newPairCode, newToken, normalizeCode, type Vault } from './crypto.ts';
 import { Memories } from './memory.ts';
 import { Automations } from './automations.ts';
+import { Library } from './library.ts';
 import { Spaces, visibleIn, type Space } from './spaces.ts';
 import { migrate, type MigrationResult } from './migrations.ts';
 import { deadline, nextDue, wallIn } from './time.ts';
@@ -61,6 +62,7 @@ export class Store {
   readonly memories: Memories;
   readonly spaces: Spaces;
   readonly automations: Automations;
+  readonly library: Library;
   private readonly vault: Vault;
 
   constructor(dataDir: string, vault: Vault) {
@@ -73,6 +75,7 @@ export class Store {
     this.memories = new Memories(this.db);
     this.spaces = new Spaces(this.db);
     this.automations = new Automations(this.db);
+    this.library = new Library(this.db, path.join(dataDir, 'vault'), (fn) => this.transaction(fn));
     this.memories.tidy();
     this.automations.tidy();
   }

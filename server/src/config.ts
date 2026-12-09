@@ -18,6 +18,9 @@ export interface Config {
   /** Optional. When set, data is also kept in Supabase and restored at startup. */
   supabase?: { url: string; key: string };
   backupMs: number;
+  /** The most Vault may ever hold, and the most one file may be. The owner picks a lower limit in settings. */
+  vaultMaxBytes: number;
+  vaultFileBytes: number;
   mistralBaseUrl: string;
   openrouterBaseUrl: string;
 }
@@ -57,6 +60,12 @@ const northflankUrl = (env: NodeJS.ProcessEnv): string | undefined => {
   return host ? `https://${host}` : undefined;
 };
 
+/** A size in megabytes from the environment, with a sensible default when it is missing or nonsense. */
+const megabytes = (value: string | undefined, fallback: number): number => {
+  const n = Number(value);
+  return Math.round((Number.isFinite(n) && n >= 1 ? n : fallback) * 1024 * 1024);
+};
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     host: env.HOST ?? '127.0.0.1',
@@ -71,6 +80,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     publicUrl: (env.PUBLIC_URL || env.RENDER_EXTERNAL_URL || northflankUrl(env))?.replace(/\/$/, '') || undefined,
     supabase: supabase(env),
     backupMs: 5000,
+    vaultMaxBytes: megabytes(env.VAULT_MAX_MB, 500),
+    vaultFileBytes: megabytes(env.VAULT_FILE_MAX_MB, 15),
     mistralBaseUrl: env.MISTRAL_BASE_URL ?? 'https://api.mistral.ai/v1',
     openrouterBaseUrl: env.OPENROUTER_BASE_URL ?? 'https://openrouter.ai/api/v1',
   };

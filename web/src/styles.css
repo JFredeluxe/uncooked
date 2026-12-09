@@ -767,3 +767,25 @@ dialog.viewer::backdrop { background: rgb(8 5 22 / 0.86); }
 .week li[data-today] { border-color: var(--accent); }
 .week li b { font-size: 17px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .week li[data-busy] b { color: var(--ink); }
+
+.vault-drop { display: grid; justify-items: start; gap: 8px; padding: 14px 12px; border-radius: 16px; }
+.vault-drop[data-over] { outline: 2px dashed var(--accent); outline-offset: -6px; }
+.vault-drop label.pill { cursor: pointer; }
+.vault-drop label.pill[aria-disabled='true'] { opacity: 0.5; pointer-events: none; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.visually-hidden:focus-visible + label.pill { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vault-usage { display: grid; gap: 6px; padding: 4px 12px 14px; }
+.vault-usage .track { margin: 0; }
+.vault-usage select { margin-left: 6px; }
+.vault-note { margin: 0; padding: 0 12px 14px; }
+.vault-search { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin: 12px 0; }
+.vault-search select { max-width: 160px; }
+.vault-item + .vault-item, .vault-hit + .vault-hit { border-top: 1px solid var(--line); }
+.vault-item > .space-name { width: 100%; padding: 12px; }
+.vault-hit { display: grid; gap: 4px; padding: 12px; }
+.vault-detail { display: grid; gap: 12px; padding: 0 12px 14px; }
+.vault-detail .space-editor { padding: 0; }
+.vault-preview { margin: 0; padding: 10px 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; border-radius: 12px; background: var(--soft); font: inherit; font-size: 13.5px; line-height: 1.45; }
+.vault-image { max-width: 100%; max-height: 260px; border-radius: 12px; object-fit: contain; justify-self: start; }
+.vault-warning { color: var(--danger); }
+a.pill { display: inline-flex; align-items: center; text-decoration: none; }
