@@ -1,0 +1,25 @@
+name: Android
+on:
+  push:
+    paths: ['android/**', 'scripts/android-smoke.sh', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build the APK
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/apk/debug/*.apk

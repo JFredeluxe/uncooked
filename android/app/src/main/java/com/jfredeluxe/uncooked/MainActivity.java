@@ -1,0 +1,564 @@
+package com.jfredeluxe.uncooked;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.NotificationManager;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.net.HttpURLConnection;
+import java.util.ArrayList;
+import java.util.List;
+
+/** The app: a setup screen, then Uncooked as served by the user's own server. */
+public class MainActivity extends Activity {
+    private static final int ASK_MIC = 1;
+    private static final int ASK_NOTIFICATIONS = 2;
+    private static final int PICK_FILE = 3;
+
+    /** True while the app is in front, so the call service stays quiet. */
+    static volatile boolean onScreen;
+
+    private FrameLayout root;
+    private WebView web;
+    private View cover;
+    private boolean loaded;
+    private PermissionRequest micRequest;
+    private ValueCallback<Uri[]> fileCallback;
+    private Uri cameraUri;
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        Calls.createChannels(this);
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Ui.INK);
+        root.setOnApplyWindowInsetsListener(this::pad);
+        setContentView(root);
+        applyTestSetup(getIntent());
+
+        String answer = takeAnswer(getIntent());
+        if (Server.url(this) == null) showSetup(null);
+        else showApp(answer == null ? "/" : "/#answer=" + answer);
+    }
+
+    /** Keeps the app clear of the status bar, camera cutout and keyboard. */
+    @SuppressWarnings("deprecation")
+    private WindowInsets pad(View view, WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            Insets used = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            view.setPadding(used.left, used.top, used.right, used.bottom);
+            return WindowInsets.CONSUMED;
+        }
+        view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+        return insets.consumeSystemWindowInsets();
+    }
+
+    /** Lets automated tests skip typing. Ignored by release builds. */
+    private void applyTestSetup(Intent intent) {
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        String server = intent.getStringExtra("server");
+        if (server == null) return;
+        String origin = Server.origin(server);
+        if (origin == null) return;
+        Server.prefs(this).edit()
+                .putString("server", origin)
+                .putBoolean("ringing", intent.getBooleanExtra("ringing", false))
+                .putBoolean("offered", true)
+                .commit();
+        String token = intent.getStringExtra("token");
+        if (token != null) {
+            CookieManager.getInstance().setCookie(origin, "lyra_session=" + token + "; Max-Age=86400; Path=/");
+            CookieManager.getInstance().flush();
+        }
+    }
+
+    private String takeAnswer(Intent intent) {
+        String id = Calls.cleanId(intent.getStringExtra(Calls.EXTRA_ID));
+        intent.removeExtra(Calls.EXTRA_ID);
+        if (id != null) {
+            Calls.stopRinging(this);
+            // Picking up from the lock screen should not ask for the PIN first.
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        }
+        return id;
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String id = takeAnswer(intent);
+        if (id == null || web == null) return;
+        if (loaded) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('uncooked:answer',{detail:'" + id + "'}))", null);
+        else web.loadUrl(Server.url(this) + "/#answer=" + id);
+    }
+
+    // --- setup ---
+
+    private void showSetup(String message) {
+        closeWeb();
+        LinearLayout form = Ui.column(this);
+        form.setPadding(Ui.dp(this, 28), Ui.dp(this, 48), Ui.dp(this, 28), Ui.dp(this, 32));
+        form.addView(Ui.orb(this), new LinearLayout.LayoutParams(Ui.dp(this, 128), Ui.dp(this, 128)));
+        form.addView(Ui.text(this, "Uncooked", 32, Ui.TEXT), Ui.row(this, 16));
+        form.addView(Ui.text(this, "Type your server's address. It's the one you open in a browser to text Lyra.", 15, Ui.MUTED),
+                Ui.row(this, 8));
+
+        EditText address = new EditText(this);
+        address.setHint("https://my-pc.tailnet.ts.net");
+        address.setSingleLine();
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setImeOptions(EditorInfo.IME_ACTION_GO);
+        address.setTextColor(Ui.TEXT);
+        address.setHintTextColor(0x80B8AEDC);
+        String known = Server.url(this);
+        if (known != null) address.setText(known);
+        form.addView(address, Ui.row(this, 28));
+
+        TextView status = Ui.text(this, message == null ? "" : message, 14, 0xFFFFB4C0);
+        form.addView(status, Ui.row(this, 8));
+        Button connect = Ui.button(this, "Connect", true);
+        form.addView(connect, Ui.row(this, 12));
+        form.addView(Ui.text(this, "A pairing link works too. Voice calls need an https address.", 13, Ui.MUTED), Ui.row(this, 16));
+
+        Runnable go = () -> connect(address.getText().toString(), connect, status);
+        connect.setOnClickListener(view -> go.run());
+        address.setOnEditorActionListener((view, action, event) -> {
+            go.run();
+            return true;
+        });
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackground(Ui.backdrop());
+        scroll.addView(form);
+        showCover(scroll);
+    }
+
+    private void connect(String typed, Button button, TextView status) {
+        String origin = Server.origin(typed);
+        if (origin == null) {
+            status.setText("That doesn't look like an address.");
+            return;
+        }
+        int hash = typed.indexOf("#pair=");
+        String pair = hash < 0 ? "" : typed.substring(hash + 6).trim().replaceAll("[^A-Za-z0-9-]", "");
+        button.setEnabled(false);
+        status.setText("Looking for your server…");
+        new Thread(() -> {
+            boolean found = false;
+            try {
+                HttpURLConnection check = Server.open(origin + "/api/health", "GET", null, 10_000);
+                Server.Reply reply = Server.read(check);
+                found = reply.status == 200 && reply.body.contains("\"ok\"");
+            } catch (Exception ignored) {
+                // reported below
+            }
+            boolean ok = found;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                button.setEnabled(true);
+                if (!ok) {
+                    status.setText("Can't reach Uncooked there. Check the server is running and this phone can see it.");
+                    return;
+                }
+                Server.prefs(this).edit().putString("server", origin).apply();
+                showApp(pair.isEmpty() ? "/" : "/#pair=" + pair);
+            });
+        }).start();
+    }
+
+    private void showCover(View view) {
+        if (cover != null) root.removeView(cover);
+        cover = view;
+        root.addView(view, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void hideCover() {
+        if (cover != null) root.removeView(cover);
+        cover = null;
+    }
+
+    private void showUnreachable() {
+        LinearLayout box = Ui.column(this);
+        box.setBackground(Ui.backdrop());
+        box.setPadding(Ui.dp(this, 28), Ui.dp(this, 96), Ui.dp(this, 28), Ui.dp(this, 32));
+        box.addView(Ui.orb(this), new LinearLayout.LayoutParams(Ui.dp(this, 128), Ui.dp(this, 128)));
+        box.addView(Ui.text(this, "Can't reach your server", 22, Ui.TEXT), Ui.row(this, 16));
+        box.addView(Ui.text(this, "Make sure Uncooked is running and this phone can see it.\n" + Server.url(this), 14, Ui.MUTED),
+                Ui.row(this, 8));
+        Button retry = Ui.button(this, "Try again", true);
+        retry.setOnClickListener(view -> showApp("/"));
+        box.addView(retry, Ui.row(this, 28));
+        Button change = Ui.button(this, "Change server", false);
+        change.setOnClickListener(view -> showSetup(null));
+        box.addView(change, Ui.row(this, 12));
+        showCover(box);
+    }
+
+    // --- the app ---
+
+    private void closeWeb() {
+        loaded = false;
+        if (web == null) return;
+        root.removeView(web);
+        web.destroy();
+        web = null;
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void showApp(String path) {
+        closeWeb();
+        hideCover();
+        web = new WebView(this);
+        web.setBackgroundColor(Ui.INK);
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setUserAgentString(settings.getUserAgentString() + " UncookedAndroid/" + version());
+        CookieManager.getInstance().setAcceptCookie(true);
+        web.addJavascriptInterface(new Bridge(), "UncookedAndroid");
+        web.setWebViewClient(new Client());
+        web.setWebChromeClient(new Chrome());
+        root.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        web.loadUrl(Server.url(this) + path);
+    }
+
+    private String version() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException impossible) {
+            return "?";
+        }
+    }
+
+    private final class Client extends WebViewClient {
+        private boolean failed;
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri to = request.getUrl();
+            if (Server.sameOrigin(MainActivity.this, to)) return false;
+            // Anything else opens in the browser, never inside the app.
+            String scheme = to.getScheme();
+            if ("https".equals(scheme) || "http".equals(scheme) || "mailto".equals(scheme)) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, to));
+                } catch (ActivityNotFoundException ignored) {
+                    // nothing can open it
+                }
+            }
+            return true;
+        }
+
+        @Override
+        public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            if (request.isForMainFrame()) {
+                failed = true;
+                showUnreachable();
+            }
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            loaded = !failed;
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            closeWeb();
+            showApp("/");
+            return true;
+        }
+    }
+
+    private final class Chrome extends WebChromeClient {
+        @Override
+        public void onPermissionRequest(PermissionRequest request) {
+            boolean mic = false;
+            for (String resource : request.getResources()) {
+                mic |= PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource);
+            }
+            if (!mic || !Server.sameOrigin(MainActivity.this, request.getOrigin())) {
+                request.deny();
+            } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            } else {
+                micRequest = request;
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, ASK_MIC);
+            }
+        }
+
+        @Override
+        public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = callback;
+            cameraUri = null;
+            try {
+                Intent intent;
+                if (params.isCaptureEnabled() && Build.VERSION.SDK_INT >= 29) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Images.Media.DISPLAY_NAME, "uncooked-" + System.currentTimeMillis() + ".jpg");
+                    values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                    cameraUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                    intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                            .putExtra(MediaStore.EXTRA_OUTPUT, cameraUri)
+                            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } else {
+                    intent = params.createIntent();
+                    if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
+                startActivityForResult(intent, PICK_FILE);
+            } catch (RuntimeException failure) {
+                finishPicking(null);
+            }
+            return true;
+        }
+    }
+
+    private void finishPicking(Uri[] chosen) {
+        if (fileCallback != null) fileCallback.onReceiveValue(chosen);
+        fileCallback = null;
+        cameraUri = null;
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_FILE) return;
+        if (cameraUri != null) {
+            if (result == RESULT_OK) {
+                finishPicking(new Uri[]{cameraUri});
+            } else {
+                getContentResolver().delete(cameraUri, null, null);
+                finishPicking(null);
+            }
+            return;
+        }
+        List<Uri> chosen = new ArrayList<>();
+        if (result == RESULT_OK && data != null) {
+            ClipData many = data.getClipData();
+            if (many != null) {
+                for (int i = 0; i < many.getItemCount(); i++) chosen.add(many.getItemAt(i).getUri());
+            } else if (data.getData() != null) {
+                chosen.add(data.getData());
+            }
+        }
+        finishPicking(chosen.isEmpty() ? null : chosen.toArray(new Uri[0]));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        boolean granted = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+        if (request == ASK_MIC && micRequest != null) {
+            if (granted) micRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            else micRequest.deny();
+            micRequest = null;
+        } else if (request == ASK_NOTIFICATIONS) {
+            if (granted) finishRingSetup();
+            else notifyPage();
+        }
+    }
+
+    // --- ringing ---
+
+    private boolean notificationsAllowed() {
+        return getSystemService(NotificationManager.class).areNotificationsEnabled();
+    }
+
+    private boolean fullScreenAllowed() {
+        return Build.VERSION.SDK_INT < 34 || getSystemService(NotificationManager.class).canUseFullScreenIntent();
+    }
+
+    private boolean batteryExempt() {
+        return getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    /** "off", "on", or what is still missing for a call to get through reliably. */
+    private String ringState() {
+        if (!Server.ringing(this)) return "off";
+        if (!notificationsAllowed()) return "notifications";
+        if (!fullScreenAllowed()) return "fullscreen";
+        if (!batteryExempt()) return "battery";
+        return "on";
+    }
+
+    private void offerRinging() {
+        if (Server.prefs(this).getBoolean("offered", false) || isFinishing()) return;
+        Server.prefs(this).edit().putBoolean("offered", true).apply();
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Let Lyra call this phone?")
+                .setMessage("It rings like a real call, even when the app is closed. Android will ask you to allow "
+                        + "notifications and background use.")
+                .setPositiveButton("Turn on", (dialog, which) -> enableRinging())
+                .setNegativeButton("Not now", null)
+                .show();
+    }
+
+    private void enableRinging() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                && !Server.prefs(this).getBoolean("askedNotifications", false)) {
+            Server.prefs(this).edit().putBoolean("askedNotifications", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFICATIONS);
+            return;
+        }
+        finishRingSetup();
+    }
+
+    /** Opens the one Android setting still in the way, if any. Each tap fixes the next. */
+    @SuppressLint("BatteryLife")
+    private void finishRingSetup() {
+        Server.prefs(this).edit().putBoolean("ringing", true).apply();
+        CallService.sync(this);
+        Uri me = Uri.parse("package:" + getPackageName());
+        try {
+            if (!notificationsAllowed()) {
+                startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+            } else if (!fullScreenAllowed() && Build.VERSION.SDK_INT >= 34) {
+                startActivity(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, me));
+            } else if (!batteryExempt()) {
+                startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, me));
+            }
+        } catch (ActivityNotFoundException missing) {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, me));
+        }
+        notifyPage();
+    }
+
+    private void notifyPage() {
+        if (web != null && loaded) web.evaluateJavascript("window.dispatchEvent(new Event('uncooked:ringing'))", null);
+    }
+
+    /** What the web app may ask the phone to do. Only the user's server can load here. */
+    private final class Bridge {
+        @JavascriptInterface
+        public void ready() {
+            runOnUiThread(() -> {
+                CookieManager.getInstance().flush();
+                offerRinging();
+                CallService.sync(MainActivity.this);
+            });
+        }
+
+        @JavascriptInterface
+        public String ringState() {
+            return MainActivity.this.ringState();
+        }
+
+        @JavascriptInterface
+        public void enableRinging() {
+            runOnUiThread(MainActivity.this::enableRinging);
+        }
+
+        @JavascriptInterface
+        public void disableRinging() {
+            runOnUiThread(() -> {
+                Server.prefs(MainActivity.this).edit().putBoolean("ringing", false).apply();
+                CallService.sync(MainActivity.this);
+                notifyPage();
+            });
+        }
+
+        @JavascriptInterface
+        public void changeServer() {
+            runOnUiThread(() -> showSetup(null));
+        }
+    }
+
+    // --- lifecycle ---
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        onScreen = true;
+        if (web != null) web.onResume();
+        CallService.poke(this);
+        notifyPage();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        onScreen = false;
+        CookieManager.getInstance().flush();
+        // If a call is still ringing when the app is put away, the phone takes over.
+        root.postDelayed(() -> {
+            if (!onScreen) CallService.poke(getApplicationContext());
+        }, 800);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        setShowWhenLocked(false);
+        setTurnScreenOn(false);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (web == null || !loaded || cover != null) {
+            moveTaskToBack(true);
+            return;
+        }
+        // Close the open sheet first; leave the app only when nothing is open.
+        web.evaluateJavascript("(()=>{const open=[...document.querySelectorAll('dialog[open]')].pop();"
+                + "if(!open)return false;if(!open.classList.contains('call-layer'))open.close();return true})()", closed -> {
+            if (!"true".equals(closed)) moveTaskToBack(true);
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (web != null) {
+            ((ViewGroup) web.getParent()).removeView(web);
+            web.destroy();
+            web = null;
+        }
+        super.onDestroy();
+    }
+}
