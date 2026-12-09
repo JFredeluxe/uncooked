@@ -22,19 +22,36 @@ the only key you have. Each call costs a little; it counts toward your cap.
 - **You call Lyra:** tap the phone at the top. Talk, pause, and she answers.
   Tap the orb to send without waiting. Headphones help in noisy places.
 - **Lyra calls you:** ask her in chat. With the app open you get a ringing call
-  screen. With it closed you get a notification that buzzes with **Answer** and
-  **Decline**.
-- Turn notifications on first, on each device: **Admin → Calls → Turn on**.
-  **Ring me** tests it.
+  screen. With it closed, the [Android app](#the-android-app) rings full screen
+  with your ringtone; a browser install shows a buzzing notification with
+  **Answer** and **Decline**.
+- Turn it on first, on each device: **Admin → Calls**. **Ring me** tests it.
 
-Calls and notifications need the app opened over **https** (Option A or B below),
-or on `localhost`. A web app cannot take over the screen like a real phone call
-or play your ringtone; that would need a native Android app. Your server has to
-be running at the time of the call.
+Calls need the app opened over **https** (Option A or B below), or on
+`localhost`. Your server has to be running at the time of the call.
+
+## The Android app
+
+Android 8.1 or newer. It talks to your own server, so that has to be running and
+reachable from the phone.
+
+1. On the phone, sign in to GitHub and open this repository's **Actions** tab,
+   then **Android**, then the newest green run. Under **Artifacts**, download
+   **Uncooked-0.1.0-alpha-apk**.
+2. Open the zip, tap the `.apk`, and allow installing from that app when asked.
+3. Type your server's address, or paste a pairing link from
+   **Admin → Pair a new device**.
+4. Say **Turn on** when it offers to let Lyra call, and allow what Android asks.
+
+Each build is signed with its own throwaway key, so remove the old app before
+installing a newer one. The app keeps a quiet "waiting for calls" notification;
+that is what lets it ring while closed without any outside push service. Some
+phones still stop background apps, so check its battery setting if calls go
+missing.
 
 ## Not built yet
 
-- A native Android app (full-screen ringing)
+- A permanent signing key for the Android app, so updates install over it
 - Reminder notifications other than calls
 - Calendar, email or bank connections. She can't send, cancel or pay anything
 - Voice messages and PDF or other file attachments

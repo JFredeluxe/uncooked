@@ -10,7 +10,8 @@ First alpha.
 - Lyra can ring you: call screen in the app, buzzing notification when closed
 - Mistral and OpenRouter keys, model picker, spending cap
 - Paired devices with live sync, no accounts
-- Installable on Android, Mac and Windows from the browser
+- Android app (APK): full-screen ringing with your ringtone, even when closed
+- Installable on Mac and Windows from the browser
 
-Known limits: tested with a stand-in for Mistral and OpenRouter, not yet with
-real keys or on a real phone. Notifications are not a full-screen phone call.
+Known limits: tested with a stand-in for Mistral and OpenRouter and on an
+Android emulator, not yet with real keys or on a real phone.

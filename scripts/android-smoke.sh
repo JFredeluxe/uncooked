@@ -13,14 +13,23 @@ OUT="${OUT:-smoke}"
 SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
 export PATH="$SDK/cmdline-tools/latest/bin:$SDK/platform-tools:$SDK/emulator:$PATH"
 mkdir -p "$OUT"
+# GitHub's runners point avdmanager and the emulator at different folders unless told.
+export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+mkdir -p "$ANDROID_AVD_HOME"
+# Leave nothing running behind, or the CI step never finishes.
+cleanup() { kill $(jobs -p) 2>/dev/null || true; timeout 20 adb kill-server >/dev/null 2>&1 || true; }
+trap cleanup EXIT
 
 say() { echo "== $*"; }
-shot() { adb exec-out screencap -p > "$OUT/$1.png" || true; }
-screen_xml() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb exec-out cat /sdcard/ui.xml; }
+shot() { timeout 30 adb exec-out screencap -p > "$OUT/$1.png" || true; }
+screen_xml() { timeout 40 adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && timeout 20 adb exec-out cat /sdcard/ui.xml; }
 fail() {
   echo "FAILED: $*"
   shot failure
-  adb logcat -d -t 400 > "$OUT/logcat.txt" || true
+  timeout 30 adb logcat -d -t 400 > "$OUT/logcat.txt" || true
+  tail -20 "$OUT/emulator.log" 2>/dev/null || true
+  tail -20 "$OUT/server.log" 2>/dev/null | grep -vE '[A-Z0-9]{4}-[A-Z0-9]{4}' || true
+  echo "On screen:"; screen_xml | grep -oE '(text|content-desc)="[^"]+"' | head -30 || true
   grep -E "Uncooked|AndroidRuntime|$APP" "$OUT/logcat.txt" | tail -60 || true
   exit 1
 }
@@ -38,9 +47,13 @@ say "Starting an Android $API emulator"
 IMAGE="system-images;android-$API;google_apis;x86_64"
 yes | sdkmanager --licenses >/dev/null 2>&1 || true
 sdkmanager emulator platform-tools "$IMAGE" >/dev/null
+echo "ok: image installed"
 echo no | avdmanager create avd -n smoke -k "$IMAGE" -d pixel_6 --force >/dev/null
 emulator -avd smoke -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$OUT/emulator.log" 2>&1 &
-adb wait-for-device
+EMULATOR=$!
+sleep 10
+kill -0 $EMULATOR 2>/dev/null || fail "the emulator exited straight away"
+timeout 300 adb wait-for-device || fail "the emulator never connected"
 timeout 600 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 3; done'
 sleep 15
 
