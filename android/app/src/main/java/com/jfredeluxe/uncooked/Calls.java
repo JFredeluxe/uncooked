@@ -12,7 +12,9 @@ import android.media.RingtoneManager;
 import android.os.Build;
 import android.util.Log;
 
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.nio.charset.StandardCharsets;
 
 /** The notifications that make a phone ring, and the buttons on them. */
 final class Calls {
@@ -149,7 +151,14 @@ final class Calls {
             try {
                 if (url != null && cleanId(id) != null) {
                     HttpURLConnection connection = Server.open(url + "/api/calls/" + id + "/decline", "POST", cookie, 10_000);
-                    Server.read(connection);
+                    // Without this Android labels an empty POST as a web form, which the server refuses.
+                    connection.setRequestProperty("Content-Type", "application/json");
+                    connection.setDoOutput(true);
+                    try (OutputStream body = connection.getOutputStream()) {
+                        body.write("{}".getBytes(StandardCharsets.UTF_8));
+                    }
+                    int status = Server.read(connection).status;
+                    if (status != 200) Log.w("Uncooked", "Decline was refused: " + status);
                 }
             } catch (Exception failure) {
                 Log.w("Uncooked", "Could not decline", failure);
