@@ -198,6 +198,7 @@ function Home({ lyra }: { lyra: Lyra }) {
         tab={section} onTab={setYouTab} keys={lyra.keys} spend={lyra.spend} catalog={lyra.catalog}
         reloadCatalog={lyra.loadCatalog} devicesRevision={lyra.devicesRevision} pushKey={lyra.pushKey}
         upcomingCalls={lyra.upcomingCalls} memories={lyra.memories} routines={lyra.routines}
+        pendingMemories={lyra.pendingMemories} autoMemory={lyra.autoMemory}
       />
     ) : (
       <Today

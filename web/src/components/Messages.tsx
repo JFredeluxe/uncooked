@@ -38,6 +38,7 @@ const ACTION_TITLES: Record<Action['type'], string> = {
   focus_started: 'Locked in',
   daily_set: 'Daily rundown',
   remembered: 'Remembered',
+  memory_pending: 'Wants to remember',
   forgot: 'Forgotten',
 };
 
@@ -66,6 +67,7 @@ interface Known {
   tasks: Task[];
   calls: Call[];
   memories: Memory[];
+  pendingMemories: Memory[];
   routines: Routines;
 }
 
@@ -103,6 +105,17 @@ function ActionCard({ action, known }: { action: Action; known: Known }) {
           label: 'Turn off',
           run: () => api('PUT', '/api/routines', { dailyCall: { on: false, time }, timeZone: timeZone() }),
         } : undefined}
+      />
+    );
+  }
+  if (type === 'memory_pending') {
+    const waiting = known.pendingMemories.some((n) => n.id === taskId);
+    const kept = known.memories.some((n) => n.id === taskId);
+    return (
+      <Card
+        icon="bookmark" title={action.title} faded={!waiting && !kept}
+        detail={waiting ? 'Lyra would like to remember this' : kept ? 'Lyra will remember this' : 'Not kept'}
+        button={waiting ? { label: 'Keep', run: () => api('POST', `/api/memories/${taskId}/approve`) } : undefined}
       />
     );
   }
@@ -183,6 +196,7 @@ interface Props {
   tasks: Task[];
   calls: Call[];
   memories: Memory[];
+  pendingMemories: Memory[];
   routines: Routines;
   empty: ReactNode;
   onOpenPhoto: (url: string) => void;
@@ -190,9 +204,12 @@ interface Props {
   onDiscard: (clientId: string) => void;
 }
 
-export function Messages({ messages, pending, tasks, calls, memories, routines, empty, onOpenPhoto, onResend, onDiscard }: Props) {
+export function Messages({ messages, pending, tasks, calls, memories, pendingMemories, routines, empty, onOpenPhoto, onResend, onDiscard }: Props) {
   const toast = useToast();
-  const known = useMemo(() => ({ tasks, calls, memories, routines }), [tasks, calls, memories, routines]);
+  const known = useMemo(
+    () => ({ tasks, calls, memories, pendingMemories, routines }),
+    [tasks, calls, memories, pendingMemories, routines],
+  );
   // Only messages that arrive while you watch settle into place.
   const openedAt = useRef(Date.now());
   const scroller = useRef<HTMLDivElement>(null);

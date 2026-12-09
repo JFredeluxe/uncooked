@@ -355,6 +355,9 @@ select option { background: var(--solid); color: var(--ink); }
 .row input:disabled, .field-input:disabled { opacity: 0.45; }
 .key-form, .memory-form, .cap-form, .model-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
 .key-form input, .memory-form input { flex: 1 1 150px; }
+.memory-edit { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.memory-edit .check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.memory-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .cap-form input { width: 90px; }
 .model-form { flex-direction: column; align-items: stretch; }
 .model-form > div { display: flex; align-items: center; gap: 8px; }

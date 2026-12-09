@@ -69,8 +69,8 @@ Vault and context engine need no new service.
 - [x] Android signing plan documented (owner creates the key)
 
 ### Phase 2: intelligence
-- [ ] Memory 2.0: kinds, categories, timestamps, provenance, expiry, conflicts, edit, search, auto-memory control
-- [ ] Context engine with a size budget
+- [x] Memory 2.0: kinds, categories, timestamps, provenance, expiry, conflicts, edit, search, auto-memory control (on / ask first / off)
+- [x] Context engine with a size budget (only relevant tasks and notes are sent, and Lyra is told how many were left out)
 - [ ] Action proposals: plan, approve, run, verify, undo, cancel
 - [ ] Model router (manual stays default), availability tracking, cap-aware
 

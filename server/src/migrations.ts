@@ -108,6 +108,36 @@ export const MIGRATIONS: Migration[] = [
       db.exec('CREATE UNIQUE INDEX IF NOT EXISTS tasks_client_id ON tasks(client_id) WHERE client_id IS NOT NULL');
     },
   },
+  {
+    version: 3,
+    name: 'memory 2.0: kinds, categories, sources, search',
+    up(db) {
+      addColumn(db, 'memories', 'kind', "TEXT NOT NULL DEFAULT 'long'");
+      addColumn(db, 'memories', 'category', "TEXT NOT NULL DEFAULT ''");
+      addColumn(db, 'memories', 'source', "TEXT NOT NULL DEFAULT 'user'");
+      addColumn(db, 'memories', 'source_ref', 'TEXT');
+      addColumn(db, 'memories', 'updated_at', 'INTEGER');
+      addColumn(db, 'memories', 'expires_at', 'INTEGER');
+      addColumn(db, 'memories', 'pinned', 'INTEGER NOT NULL DEFAULT 0');
+      // Waiting for the person to say yes, when automatic memory is set to "ask first".
+      addColumn(db, 'memories', 'pending', 'INTEGER NOT NULL DEFAULT 0');
+      // Keyed by our own id, not the table's rowid: VACUUM (used for every backup) may renumber rowids.
+      db.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(id UNINDEXED, text, category, tokenize = 'porter unicode61');
+        INSERT INTO memories_fts (id, text, category) SELECT id, text, category FROM memories;
+        CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+          INSERT INTO memories_fts (id, text, category) VALUES (new.id, new.text, new.category);
+        END;
+        CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+          DELETE FROM memories_fts WHERE id = old.id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE OF text, category ON memories BEGIN
+          DELETE FROM memories_fts WHERE id = old.id;
+          INSERT INTO memories_fts (id, text, category) VALUES (new.id, new.text, new.category);
+        END;
+      `);
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS.at(-1)!.version;

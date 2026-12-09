@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { planFocus } from './calls.ts';
+import { MEMORY_KINDS } from './memory.ts';
 import type { Store } from './store.ts';
 import { nextTimeOfDay } from './time.ts';
 import type { Action, Task } from './types.ts';
@@ -74,8 +75,21 @@ const SCHEMAS = {
     params: z.object({ on: z.boolean(), time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, '24 hour HH:MM').optional() }),
   },
   remember: {
-    description: 'Save a lasting fact about the user so you still know it in later chats.',
-    params: z.object({ fact: z.string().trim().min(3).max(200).describe('One short sentence, e.g. "Works Tuesdays and Thursdays until 6pm."') }),
+    description:
+      'Save a fact about the user so you still know it in later chats. Use kind "temporary" for things that stop mattering soon (a trip this week), ' +
+      '"preference" for how they like things done, "project" for facts about one piece of work, otherwise "long". ' +
+      'If it says a similar note already exists, call again with replaces set to that note\'s id if the new one is the updated version, or ask the user.',
+    params: z.object({
+      fact: z.string().trim().min(3).max(200).describe('One short sentence, e.g. "Works Tuesdays and Thursdays until 6pm."'),
+      kind: z.enum(MEMORY_KINDS).optional(),
+      category: z.string().trim().max(30).optional().describe('One or two words, e.g. school, work, people, schedule, health.'),
+      expires_in_days: z.number().int().min(1).max(365).optional().describe('For temporary notes. Defaults to 7.'),
+      replaces: z.string().optional().describe('The id of an older note this one updates.'),
+    }),
+  },
+  recall: {
+    description: 'Look through what you have saved about the user. Use it when you need a detail that is not already in front of you.',
+    params: z.object({ query: z.string().trim().min(2).max(100) }),
   },
   forget: {
     description: 'Forget a saved fact that is wrong or out of date.',
@@ -85,16 +99,26 @@ const SCHEMAS = {
 
 type ToolName = keyof typeof SCHEMAS;
 
-export const TOOL_DEFINITIONS = Object.entries(SCHEMAS).map(([name, { description, params }]) => {
+const ALL_DEFINITIONS = Object.entries(SCHEMAS).map(([name, { description, params }]) => {
   const { $schema: _ignored, ...parameters } = z.toJSONSchema(params) as Record<string, unknown>;
   return { type: 'function', function: { name, description, parameters } };
 });
+
+/** What the model is offered. With automatic memory off, it can't save notes at all. */
+export function toolDefinitions(options: { autoMemory?: 'on' | 'ask' | 'off' } = {}) {
+  return options.autoMemory === 'off' ? ALL_DEFINITIONS.filter((d) => d.function.name !== 'remember') : ALL_DEFINITIONS;
+}
 
 const brief = (t: Task) => ({
   id: t.id, title: t.title, due: t.due, done: t.done, note: t.note || undefined, repeat: t.repeat || undefined,
 });
 
-export function runTool(store: Store, name: string, rawArgs: string): { result: unknown; action?: Action } {
+export function runTool(
+  store: Store,
+  name: string,
+  rawArgs: string,
+  context: { messageId?: string } = {},
+): { result: unknown; action?: Action } {
   if (!Object.hasOwn(SCHEMAS, name)) return { result: { error: `There is no tool called ${name}.` } };
   const tool = name as ToolName;
 
@@ -174,14 +198,46 @@ export function runTool(store: Store, name: string, rawArgs: string): { result: 
       };
     }
     case 'remember': {
-      const { fact } = parsed.data as z.infer<typeof SCHEMAS.remember.params>;
-      if (SECRET.test(fact)) return { result: { error: 'Not saved: passwords and card or ID numbers are never stored.' } };
-      const saved = store.addMemory(fact);
-      if (!saved) return { result: { error: 'Memory is full. Ask them to clear some under You, then Lyra.' } };
-      if (!saved.fresh) return { result: { ok: true, note: 'You already knew that.' } };
+      const args = parsed.data as z.infer<typeof SCHEMAS.remember.params>;
+      if (SECRET.test(args.fact)) return { result: { error: 'Not saved: passwords and card or ID numbers are never stored.' } };
+      const mode = store.getSetting<'on' | 'ask' | 'off'>('autoMemory', 'on');
+      if (mode === 'off') {
+        return { result: { error: 'Automatic memory is switched off. Do not save anything; say so if they asked, and they can add it themselves under You, then Lyra.' } };
+      }
+      const outcome = store.memories.add(
+        {
+          text: args.fact, kind: args.kind, category: args.category, expiresInDays: args.expires_in_days,
+          source: 'lyra', sourceRef: context.messageId ?? null, pending: mode === 'ask',
+        },
+        { onConflict: 'hold', replaces: args.replaces },
+      );
+      switch (outcome.status) {
+        case 'full':
+          return { result: { error: 'Memory is full. Ask them to clear some under You, then Lyra.' } };
+        case 'duplicate':
+          return { result: { ok: true, note: 'You already knew that.' } };
+        case 'conflict':
+          return {
+            result: {
+              ok: false,
+              note: 'Not saved yet: a similar note exists. If the new fact replaces it, call remember again with replaces set to its id. If you are not sure, ask the user which is right.',
+              similar: outcome.similar.map((m) => ({ id: m.id, text: m.text })),
+            },
+          };
+        case 'saved':
+          return {
+            result: { ok: true, id: outcome.memory.id, ...(mode === 'ask' ? { note: 'Waiting for them to approve it before it is kept.' } : {}) },
+            action: { type: mode === 'ask' ? 'memory_pending' : 'remembered', taskId: outcome.memory.id, title: outcome.memory.text, due: null },
+          };
+      }
+      break;
+    }
+    case 'recall': {
+      const { query } = parsed.data as z.infer<typeof SCHEMAS.recall.params>;
       return {
-        result: { ok: true, id: saved.memory.id },
-        action: { type: 'remembered', taskId: saved.memory.id, title: saved.memory.text, due: null },
+        result: {
+          notes: store.memories.search(query, 8).map((m) => ({ id: m.id, text: m.text, kind: m.kind, category: m.category || undefined })),
+        },
       };
     }
     case 'forget': {

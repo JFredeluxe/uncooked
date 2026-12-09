@@ -138,7 +138,8 @@ describe('database upgrades', () => {
     // A rollback to 2.0 runs old code on the new database. That is safe only if
     // nothing it relies on was taken away, so steps may add and nothing else.
     for (const step of MIGRATIONS.slice(1)) {
-      const source = step.up.toString();
+      // Triggers have to delete from their search table when a note goes; that is not taking anything away.
+      const source = step.up.toString().replace(/CREATE TRIGGER[\s\S]*?END;/gi, '');
       expect(source, step.name).not.toMatch(/DROP\s+(TABLE|COLUMN|INDEX)|RENAME\s+(TO|COLUMN)|DELETE\s+FROM/i);
     }
   });

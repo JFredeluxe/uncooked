@@ -4,6 +4,7 @@ import path from 'node:path';
 // SQLite that ships inside Node, so installing never needs a compiler.
 import { DatabaseSync } from 'node:sqlite';
 import { hashToken, newPairCode, newToken, normalizeCode, type Vault } from './crypto.ts';
+import { Memories } from './memory.ts';
 import { migrate, type MigrationResult } from './migrations.ts';
 import { deadline, nextDue, wallIn } from './time.ts';
 import {
@@ -12,7 +13,6 @@ import {
   type UsageInput, type UsageSummary,
 } from './types.ts';
 
-export const MAX_MEMORIES = 100;
 const PAIR_FAIL_LIMIT = 20;
 const PAIR_FAIL_WINDOW_MS = 10 * 60 * 1000;
 const PAIR_LOCK_MS = 5 * 60 * 1000;
@@ -32,7 +32,6 @@ interface TaskRow {
   repeat: Repeat; repeat_day: number | null; spawned_from: string | null; reminded: string | null; done_at: number | null;
   client_id: string | null; source: TaskSource; source_ref: string | null;
 }
-interface MemoryRow { id: string; text: string; created_at: number }
 interface DeviceRow { id: string; name: string; created_at: number; last_seen: number }
 interface CallRow { id: string; kind: CallKind; reason: string; at: number; status: CallStatus; created_at: number }
 
@@ -45,7 +44,6 @@ const toTask = (r: TaskRow): Task => ({
   id: r.id, title: r.title, note: r.note, due: r.due, done: r.done === 1,
   repeat: r.repeat, doneAt: r.done_at, createdAt: r.created_at, source: r.source, sourceRef: r.source_ref,
 });
-const toMemory = (r: MemoryRow): Memory => ({ id: r.id, text: r.text, createdAt: r.created_at });
 const toDevice = (r: DeviceRow): Device => ({
   id: r.id, name: r.name, createdAt: r.created_at, lastSeen: r.last_seen,
 });
@@ -58,6 +56,7 @@ export class Store {
   readonly db: DatabaseSync;
   /** What the database upgrade did when this server started. */
   readonly upgrade: MigrationResult;
+  readonly memories: Memories;
   private readonly vault: Vault;
 
   constructor(dataDir: string, vault: Vault) {
@@ -67,6 +66,8 @@ export class Store {
     this.db = new DatabaseSync(file, { timeout: 5000 });
     this.db.exec('PRAGMA journal_mode = WAL');
     this.upgrade = migrate(this.db, { file });
+    this.memories = new Memories(this.db);
+    this.memories.tidy();
   }
 
   /** Call once when the server starts, never from a second process. */
@@ -455,39 +456,20 @@ export class Store {
   // --- memories ---
 
   listMemories(): Memory[] {
-    return (
-      this.db.prepare('SELECT * FROM memories WHERE forgotten_at IS NULL ORDER BY created_at, rowid').all() as unknown as MemoryRow[]
-    ).map(toMemory);
+    return this.memories.list();
   }
 
-  /** Saves a fact, or returns the identical one already there. Null when there is no room. */
-  addMemory(text: string): { memory: Memory; fresh: boolean } | null {
-    const known = this.listMemories();
-    const twin = known.find((m) => m.text.toLowerCase() === text.toLowerCase());
-    if (twin) return { memory: twin, fresh: false };
-    if (known.length >= MAX_MEMORIES) return null;
-    const memory = { id: randomUUID(), text, createdAt: Date.now() };
-    this.db.prepare('INSERT INTO memories (id, text, created_at) VALUES (?, ?, ?)').run(memory.id, text, memory.createdAt);
-    return { memory, fresh: true };
-  }
-
-  /** Hides a memory but keeps it long enough to be undone. */
   forgetMemory(id: string): Memory | null {
-    this.db.prepare('DELETE FROM memories WHERE forgotten_at < ?').run(Date.now() - 30 * 86_400_000);
-    const changed = this.db
-      .prepare('UPDATE memories SET forgotten_at = ? WHERE id = ? AND forgotten_at IS NULL')
-      .run(Date.now(), id).changes;
-    if (!changed) return null;
-    return toMemory(this.db.prepare('SELECT * FROM memories WHERE id = ?').get(id) as unknown as MemoryRow);
+    return this.memories.forget(id);
   }
 
   restoreMemory(id: string): boolean {
-    return this.db.prepare('UPDATE memories SET forgotten_at = NULL WHERE id = ? AND forgotten_at IS NOT NULL').run(id).changes > 0;
+    return this.memories.restore(id);
   }
 
   /** Gone for good. Used when the user removes it themselves. */
   deleteMemory(id: string): boolean {
-    return this.db.prepare('DELETE FROM memories WHERE id = ?').run(id).changes > 0;
+    return this.memories.delete(id);
   }
 
   // --- calls ---

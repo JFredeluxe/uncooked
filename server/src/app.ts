@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { CallCenter } from './calls.ts';
 import { ChatEngine } from './chat.ts';
 import { budget, DEFAULT_DAILY_REQUESTS } from './budget.ts';
+import { MEMORY_KINDS } from './memory.ts';
 import { Backup, Cloud } from './cloud.ts';
 import type { Config } from './config.ts';
 import { BackupBox, Vault } from './crypto.ts';
@@ -69,9 +70,11 @@ const Bodies = {
   customModel: z.object({ route, id: z.string().trim().regex(/^[\w./:~-]{2,120}$/, 'That does not look like a model ID.') }),
   key: z.object({ key: z.string().trim().min(8).max(400).regex(/^\S+$/, 'Keys have no spaces.') }),
   settings: z.object({
-    spendCap: z.number().min(0).max(100_000).nullable(),
+    spendCap: z.number().min(0).max(100_000).nullable().optional(),
     /** A second safety net: most requests Uncooked may make to a model or voice service in a day. */
     dailyRequestLimit: z.number().int().min(20).max(100_000).optional(),
+    /** Whether Lyra may save notes about you by herself: on, only after you say yes, or off. */
+    autoMemory: z.enum(['on', 'ask', 'off']).optional(),
   }),
   confirm: z.object({ confirm: z.boolean().default(false) }),
   usageQuery: z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() }),
@@ -89,7 +92,25 @@ const Bodies = {
     repeat: repeat.optional(),
     timeZone,
   }),
-  memory: z.object({ text: z.string().trim().min(3).max(200) }),
+  memory: z.object({
+    text: z.string().trim().min(3).max(200),
+    kind: z.enum(MEMORY_KINDS).optional(),
+    category: z.string().trim().max(30).optional(),
+    pinned: z.boolean().optional(),
+    expiresInDays: z.number().int().min(1).max(365).optional(),
+  }),
+  memoryPatch: z.object({
+    text: z.string().trim().min(3).max(200).optional(),
+    kind: z.enum(MEMORY_KINDS).optional(),
+    category: z.string().trim().max(30).optional(),
+    pinned: z.boolean().optional(),
+    expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
+  }),
+  memoryQuery: z.object({
+    q: z.string().trim().max(100).optional(),
+    kind: z.enum(MEMORY_KINDS).optional(),
+    category: z.string().trim().max(30).optional(),
+  }),
   focus: z.object({ minutes: z.number().int().min(1).max(180), label: z.string().trim().max(80).default(''), timeZone }),
   routines: z.object({
     reminders: z.object({
@@ -268,7 +289,8 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     hub.broadcast({ type: 'tasks', tasks: store.listTasks() });
     calls.touch(); // new dates mean new reminder times
   };
-  const announceMemories = () => hub.broadcast({ type: 'memories', memories: store.listMemories() });
+  const announceMemories = () =>
+    hub.broadcast({ type: 'memories', memories: store.listMemories(), pending: store.memories.pendingList() });
   const spend = () => budget(store);
 
   const logo = (name: Route): string | null => {
@@ -339,6 +361,8 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     upcomingCalls: calls.upcoming(),
     pushKey: push.publicKey,
     memories: store.listMemories(),
+    pendingMemories: store.memories.pendingList(),
+    autoMemory: store.getSetting('autoMemory', 'on'),
     routines: store.routines(),
   }));
 
@@ -507,11 +531,42 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
 
   // --- what Lyra knows ---
 
+  app.get('/api/memories', async (request) => {
+    const { q, kind, category } = query(Bodies.memoryQuery, request);
+    const memories = q ? store.memories.search(q, 50) : store.memories.list();
+    return {
+      memories: memories.filter((m) => (!kind || m.kind === kind) && (!category || m.category === category)),
+      pending: store.memories.pendingList(),
+      categories: store.memories.categories(),
+      autoMemory: store.getSetting('autoMemory', 'on'),
+    };
+  });
+
   app.post('/api/memories', async (request, reply) => {
-    const saved = store.addMemory(body(Bodies.memory, request).text);
-    if (!saved) throw new HttpError(409, 'Memory is full. Remove something first.');
+    const input = body(Bodies.memory, request);
+    const saved = store.memories.add({ ...input, source: 'user' }, { onConflict: 'save' });
+    if (saved.status === 'full') throw new HttpError(409, 'Memory is full. Remove something first.');
+    if (saved.status === 'conflict') throw new HttpError(409, 'That looks like something already saved.');
     announceMemories();
-    return reply.status(201).send({ memory: saved.memory });
+    // A similar note is not an error: say so and let them decide which to keep.
+    return reply.status(saved.status === 'saved' ? 201 : 200).send({
+      memory: saved.memory,
+      similar: saved.status === 'saved' ? saved.similar : [],
+    });
+  });
+
+  app.patch<{ Params: { id: string } }>('/api/memories/:id', async (request) => {
+    const memory = store.memories.update(request.params.id, body(Bodies.memoryPatch, request));
+    if (!memory) throw new HttpError(404, 'No such note.');
+    announceMemories();
+    return { memory, similar: store.memories.similarTo(memory.text, memory.id) };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/memories/:id/approve', async (request) => {
+    const memory = store.memories.approve(request.params.id);
+    if (!memory) throw new HttpError(404, 'Nothing is waiting on that.');
+    announceMemories();
+    return { memory };
   });
 
   app.post<{ Params: { id: string } }>('/api/memories/:id/restore', async (request) => {
@@ -638,9 +693,10 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   });
 
   app.put('/api/settings', async (request) => {
-    const { spendCap, dailyRequestLimit } = body(Bodies.settings, request);
-    store.setSetting('spendCap', spendCap);
+    const { spendCap, dailyRequestLimit, autoMemory } = body(Bodies.settings, request);
+    if (spendCap !== undefined) store.setSetting('spendCap', spendCap);
     if (dailyRequestLimit !== undefined) store.setSetting('dailyRequestLimit', dailyRequestLimit);
+    if (autoMemory !== undefined) store.setSetting('autoMemory', autoMemory);
     hub.broadcast({ type: 'spend', ...spend() });
     return spend();
   });

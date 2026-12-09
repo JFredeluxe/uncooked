@@ -29,6 +29,9 @@ export interface Snapshot {
   /** The server's public key for call notifications. */
   pushKey: string;
   memories: Memory[];
+  /** Notes Lyra wants to keep, waiting for a yes. */
+  pendingMemories: Memory[];
+  autoMemory: 'on' | 'ask' | 'off';
   routines: Routines;
 }
 
@@ -51,7 +54,7 @@ export type ServerEvent =
   | { type: 'devices' }
   | { type: 'call'; call: Call; upcoming: Call[] }
   | { type: 'calls'; upcoming: Call[] }
-  | { type: 'memories'; memories: Memory[] }
+  | { type: 'memories'; memories: Memory[]; pending?: Memory[] }
   | { type: 'routines'; routines: Routines };
 
 export interface Photo {

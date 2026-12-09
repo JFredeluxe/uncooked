@@ -330,34 +330,139 @@ function RoutineRows({ routines }: { routines: Routines }) {
   );
 }
 
-function Memories({ memories }: { memories: Memory[] }) {
+const KIND_NAMES: Record<Memory['kind'], string> = {
+  long: 'Lasting', temporary: 'For a while', preference: 'Preference', project: 'Project',
+};
+
+const whenSaved = (at: number): string => new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+function expiry(memory: Memory): string | null {
+  if (!memory.expiresAt) return null;
+  const days = Math.ceil((memory.expiresAt - Date.now()) / 86_400_000);
+  return days <= 1 ? 'goes away today' : `goes away in ${days} days`;
+}
+
+/** Where a note came from, so "how does she know that?" always has an answer. */
+function origin(memory: Memory): string {
+  if (memory.source === 'lyra') return `Lyra noticed this in a chat on ${whenSaved(memory.createdAt)}`;
+  if (memory.source === 'import') return `Imported on ${whenSaved(memory.createdAt)}`;
+  return `You added this on ${whenSaved(memory.createdAt)}`;
+}
+
+function MemoryRow({ memory }: { memory: Memory }) {
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(memory.text);
+  const [kind, setKind] = useState(memory.kind);
+  const [category, setCategory] = useState(memory.category);
+  const [pinned, setPinned] = useState(memory.pinned);
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    try {
+      await api('PATCH', `/api/memories/${memory.id}`, { text: text.trim(), kind, category: category.trim(), pinned });
+      setEditing(false);
+    } catch (error) {
+      toast(errorText(error));
+    }
+  };
+
+  const details = [memory.category, memory.kind !== 'long' ? KIND_NAMES[memory.kind] : '', memory.pinned ? 'Pinned' : '', expiry(memory) ?? '']
+    .filter(Boolean).join(' · ');
+
+  if (editing) {
+    return (
+      <li className="row">
+        <form className="memory-edit" onSubmit={save}>
+          <input value={text} onChange={(e) => setText(e.target.value)} maxLength={200} aria-label="What Lyra remembers" />
+          <select value={kind} onChange={(e) => setKind(e.target.value as Memory['kind'])} aria-label="Kind of note">
+            {(Object.keys(KIND_NAMES) as Memory['kind'][]).map((k) => <option key={k} value={k}>{KIND_NAMES[k]}</option>)}
+          </select>
+          <input value={category} onChange={(e) => setCategory(e.target.value)} maxLength={30} placeholder="Category" aria-label="Category" />
+          <label className="check"><input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} /> Always keep in mind</label>
+          <div className="memory-actions">
+            <button type="button" className="pill" onClick={() => setEditing(false)}>Cancel</button>
+            <button className="pill" disabled={text.trim().length < 3}>Save</button>
+          </div>
+        </form>
+      </li>
+    );
+  }
+  return (
+    <li className="row">
+      <span className="grow wrap">
+        {memory.text}
+        <span className="small muted block">{details ? `${details} · ` : ''}{origin(memory)}</span>
+      </span>
+      <button className="quiet-button" aria-label={`Edit: ${memory.text}`} onClick={() => setEditing(true)}>
+        <Icon name="pencil" size={16} />
+      </button>
+      <ConfirmButton
+        className="quiet-button" label={`Forget: ${memory.text}`} confirm="Forget?"
+        onConfirm={() => void api('DELETE', `/api/memories/${memory.id}`).catch((e) => toast(errorText(e)))}
+      >
+        <Icon name="trash" size={16} />
+      </ConfirmButton>
+    </li>
+  );
+}
+
+const AUTO_NAMES: Record<'on' | 'ask' | 'off', string> = {
+  on: 'Lyra keeps useful things she learns.',
+  ask: 'Lyra asks before she keeps anything.',
+  off: 'Lyra only knows what you add here.',
+};
+
+function Memories({ memories, pending, autoMemory }: { memories: Memory[]; pending: Memory[]; autoMemory: 'on' | 'ask' | 'off' }) {
   const toast = useToast();
   const [text, setText] = useState('');
   const add = async (event: FormEvent) => {
     event.preventDefault();
     try {
-      await api('POST', '/api/memories', { text: text.trim() });
+      const saved = await api<{ similar: Memory[] }>('POST', '/api/memories', { text: text.trim() });
       setText('');
+      if (saved.similar.length > 0) toast(`Saved, but it looks like "${saved.similar[0]!.text}". Remove the old one if it's out of date.`);
     } catch (error) {
       toast(errorText(error));
     }
   };
+  const [search, setSearch] = useState('');
+  const shown = search.trim()
+    ? memories.filter((m) => `${m.text} ${m.category}`.toLowerCase().includes(search.trim().toLowerCase()))
+    : memories;
   return (
     <Pane><ul>
-      {memories.length === 0 && (
-        <li className="row muted">Nothing yet. Tell her about your classes, work hours or people and she'll keep it.</li>
-      )}
-      {memories.map((memory) => (
+      <li className="row">
+        <SegmentedControl
+          aria-label="Automatic memory" value={autoMemory}
+          items={[{ value: 'on', label: 'Automatic' }, { value: 'ask', label: 'Ask first' }, { value: 'off', label: 'Off' }]}
+          onValueChange={(next) => void api('PUT', '/api/settings', { autoMemory: next }).catch((e) => toast(errorText(e)))}
+        />
+      </li>
+      <li className="row small muted">{AUTO_NAMES[autoMemory]}</li>
+      {pending.map((memory) => (
         <li className="row" key={memory.id}>
-          <span className="grow wrap">{memory.text}</span>
-          <ConfirmButton
-            className="quiet-button" label={`Forget: ${memory.text}`} confirm="Forget?"
-            onConfirm={() => void api('DELETE', `/api/memories/${memory.id}`).catch((e) => toast(errorText(e)))}
-          >
-            <Icon name="trash" size={16} />
-          </ConfirmButton>
+          <span className="grow wrap">
+            {memory.text}
+            <span className="small muted block">Lyra would like to remember this</span>
+          </span>
+          <button className="pill" onClick={() => void api('POST', `/api/memories/${memory.id}/approve`).catch((e) => toast(errorText(e)))}>Keep</button>
+          <button className="pill" onClick={() => void api('DELETE', `/api/memories/${memory.id}`).catch((e) => toast(errorText(e)))}>No</button>
         </li>
       ))}
+      {memories.length > 6 && (
+        <li className="row">
+          <input
+            className="grow" type="search" value={search} onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search what she remembers" aria-label="Search what Lyra remembers"
+          />
+        </li>
+      )}
+      {memories.length === 0 && pending.length === 0 && (
+        <li className="row muted">Nothing yet. Tell her about your classes, work hours or people and she'll keep it.</li>
+      )}
+      {search.trim() && shown.length === 0 && <li className="row muted">Nothing matches that.</li>}
+      {shown.map((memory) => <MemoryRow key={memory.id} memory={memory} />)}
       <li className="row">
         <form className="memory-form" onSubmit={add}>
           <input
@@ -559,11 +664,13 @@ interface Props {
   pushKey: string;
   upcomingCalls: Call[];
   memories: Memory[];
+  pendingMemories: Memory[];
+  autoMemory: 'on' | 'ask' | 'off';
   routines: Routines;
 }
 
 export function You({
-  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, pushKey, upcomingCalls, memories, routines,
+  tab, onTab, keys, spend, catalog, reloadCatalog, devicesRevision, pushKey, upcomingCalls, memories, pendingMemories, autoMemory, routines,
 }: Props) {
   const toast = useToast();
   const clear = () =>
@@ -585,7 +692,7 @@ export function You({
             </section>
             <section>
               <h2>What Lyra remembers</h2>
-              <Memories memories={memories} />
+              <Memories memories={memories} pending={pendingMemories} autoMemory={autoMemory} />
             </section>
             <section>
               <h2>Calls</h2>

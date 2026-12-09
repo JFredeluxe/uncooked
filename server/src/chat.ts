@@ -1,4 +1,5 @@
 import { budget, guardSpend } from './budget.ts';
+import { DEFAULT_BUDGET, pickContext, trimHistory } from './context.ts';
 import type { Config } from './config.ts';
 import type { Hub } from './hub.ts';
 import type { Images } from './images.ts';
@@ -6,7 +7,7 @@ import type { Models } from './models.ts';
 import { systemPrompt } from './prompt.ts';
 import { ProviderError, streamCompletion, type ChatMessage, type ContentPart } from './provider.ts';
 import type { Store } from './store.ts';
-import { runTool, TOOL_DEFINITIONS } from './tools.ts';
+import { runTool, toolDefinitions } from './tools.ts';
 import type { Action, Message, Model } from './types.ts';
 
 const HISTORY = 40;
@@ -110,7 +111,7 @@ export class ChatEngine {
         try {
           completion = await streamCompletion({
             route: model.route, baseUrl, apiKey, model: model.id, messages,
-            tools: model.tools && round < MAX_TOOL_ROUNDS ? TOOL_DEFINITIONS : undefined,
+            tools: model.tools && round < MAX_TOOL_ROUNDS ? toolDefinitions({ autoMemory: this.store.getSetting('autoMemory', 'on') }) : undefined,
             signal: abort.signal,
             onText: (delta) => {
               if (needsBreak) text += '\n\n';
@@ -137,14 +138,14 @@ export class ChatEngine {
         });
         for (const call of completion.toolCalls) {
           abort.signal.throwIfAborted();
-          const { result, action } = runTool(this.store, call.function.name, call.function.arguments);
+          const { result, action } = runTool(this.store, call.function.name, call.function.arguments, { messageId: message.id });
           if (action) {
             actions.push(action);
             if (action.type.startsWith('task_')) {
               this.hub.broadcast({ type: 'tasks', tasks: this.store.listTasks() });
               this.onTasksChanged();
-            } else if (action.type === 'remembered' || action.type === 'forgot') {
-              this.hub.broadcast({ type: 'memories', memories: this.store.listMemories() });
+            } else if (action.type === 'remembered' || action.type === 'memory_pending' || action.type === 'forgot') {
+              this.hub.broadcast({ type: 'memories', memories: this.store.listMemories(), pending: this.store.memories.pendingList() });
             } else if (action.type === 'daily_set') {
               this.hub.broadcast({ type: 'routines', routines: this.store.routines() });
             }
@@ -192,10 +193,13 @@ export class ChatEngine {
   }
 
   private async context(model: Model, upToSeq: number): Promise<ChatMessage[]> {
-    const history = this.store
-      .recentMessages(HISTORY)
-      // Include replies sent after the user's text only if they are finished ones.
-      .filter((m) => (m.role === 'user' ? m.seq <= upToSeq : (m.status === 'ok' || m.status === 'stopped') && (m.text || m.actions.length)));
+    const history = trimHistory(
+      this.store
+        .recentMessages(HISTORY)
+        // Include replies sent after the user's text only if they are finished ones.
+        .filter((m) => (m.role === 'user' ? m.seq <= upToSeq : (m.status === 'ok' || m.status === 'stopped') && (m.text || m.actions.length))),
+      DEFAULT_BUDGET.historyChars,
+    );
 
     const withPhotos = history.filter((m) => m.role === 'user' && m.images.length > 0).slice(-PHOTO_MESSAGES);
     const answered = this.store.getSetting('answeredSeq', 0);
@@ -209,16 +213,21 @@ export class ChatEngine {
     const lastCall = this.store.getSetting<{ reason: string; answeredAt: number } | null>('lastCall', null);
     const calledAbout = lastCall && Date.now() - lastCall.answeredAt < 30 * 60_000 ? lastCall.reason : null;
 
+    // Only what matters to what they just said goes in front of the model.
+    const said = history.filter((m) => m.role === 'user').slice(-2).map((m) => m.text).join(' ');
+    const picked = pickContext(this.store, said);
+
     const messages: ChatMessage[] = [
       {
         role: 'system',
         content: systemPrompt({
           now: new Date(),
           timeZone: this.store.getSetting('timeZone', 'UTC'),
-          tasks: this.store.listTasks(),
+          tasks: picked.tasks,
           canUseTools: model.tools,
           calls: this.store.callsWith('scheduled'),
-          memories: this.store.listMemories(),
+          memories: picked.memories,
+          hidden: { tasks: picked.tasksHidden, memories: picked.memoriesHidden },
           routines: this.store.routines(),
           voice: onCall ? { calledAbout } : undefined,
         }),

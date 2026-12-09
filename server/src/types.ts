@@ -30,7 +30,7 @@ export interface Action {
   type:
     | 'task_added' | 'task_updated' | 'task_done'
     | 'call_scheduled' | 'focus_started' | 'daily_set'
-    | 'remembered' | 'forgot';
+    | 'remembered' | 'memory_pending' | 'forgot';
   /** The task, call or memory this is about. */
   taskId: string;
   title: string;
@@ -74,11 +74,7 @@ export type Repeat = '' | 'daily' | 'weekdays' | 'weekly' | 'monthly';
 export const REPEATS: readonly Repeat[] = ['', 'daily', 'weekdays', 'weekly', 'monthly'];
 
 /** Something Lyra knows about the user. */
-export interface Memory {
-  id: string;
-  text: string;
-  createdAt: number;
-}
+export type { Memory, MemoryKind, MemorySource } from './memory.ts';
 
 /** A reminder that has gone off. */
 export interface Nudge {
