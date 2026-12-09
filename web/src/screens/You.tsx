@@ -11,6 +11,7 @@ import { saveStartScreen, startScreen, type StartOn } from '../hooks.ts';
 import { Icon } from '../icons.tsx';
 import { installer, isInstalled } from '../install.ts';
 import type { Call, Catalog, Device, Keys, Memory, Route, Routines, Spend } from '../types.ts';
+import { BackupStatus, BudgetNotice, Usage } from './Usage.tsx';
 import { VERSION_LABEL } from '../version.ts';
 
 const PROVIDERS: { route: Route; name: string }[] = [
@@ -609,7 +610,16 @@ export function You({
             <section>
               <h2>Spending</h2>
               <Spending spend={spend} />
+              <BudgetNotice spend={spend} />
               <p className="small muted note">An estimate. Your provider's dashboard has the real bill.</p>
+            </section>
+            <section>
+              <h2>Usage</h2>
+              <Usage spend={spend} />
+            </section>
+            <section>
+              <h2>Backup</h2>
+              <BackupStatus />
             </section>
           </>
         )}

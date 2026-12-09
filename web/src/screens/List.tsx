@@ -1,9 +1,9 @@
 // Everything on your plate.
 import { Button, NavigationBar, SearchField, SegmentedControl } from '@onlymoein/liquidglass';
-import { useState, type FormEvent, type MouseEvent } from 'react';
+import { useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { api, errorText } from '../api.ts';
 import { BottomSheet, ConfirmButton, Pane, useToast } from '../components/ui.tsx';
-import { doneToday, dueLabel, REPEAT_NAMES, sortTasks, timeZone, toDue } from '../format.ts';
+import { doneToday, dueLabel, REPEAT_NAMES, sortTasks, timeZone, toDue, uuid } from '../format.ts';
 import { useNow } from '../hooks.ts';
 import { Icon } from '../icons.tsx';
 import type { Repeat, Task } from '../types.ts';
@@ -67,13 +67,17 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
   const [repeat, setRepeat] = useState<Repeat>('');
+  // One id per task being typed, so a retry after a bad connection can't save it twice.
+  const attempt = useRef(uuid());
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     try {
       await api('POST', '/api/tasks', {
         title: title.trim(), due: toDue(date, time), repeat: date ? repeat : '', timeZone: timeZone(),
+        clientId: attempt.current,
       });
+      attempt.current = uuid();
       onAdded();
     } catch (error) {
       toast(errorText(error));

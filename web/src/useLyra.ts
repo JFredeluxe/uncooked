@@ -32,7 +32,10 @@ function reduce(data: Data, change: Change): Data {
     case 'cleared': return { ...data, messages: [] };
     case 'busy': return { ...data, busy: change.busy };
     case 'tasks': return { ...data, tasks: change.tasks };
-    case 'spend': return { ...data, spend: { spent: change.spent, cap: change.cap === undefined ? data.spend.cap : change.cap } };
+    case 'spend': {
+      const { type: _type, ...spend } = change;
+      return { ...data, spend: { ...data.spend, ...spend } };
+    }
     case 'keys': return { ...data, keys: change.keys };
     case 'calls': return { ...data, upcomingCalls: change.upcoming };
     case 'memories': return { ...data, memories: change.memories };

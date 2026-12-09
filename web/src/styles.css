@@ -77,7 +77,7 @@ a { color: var(--link); }
 .grow { flex: 1; min-width: 0; }
 .wrap { overflow-wrap: anywhere; }
 .mono { font-family: ui-monospace, monospace; font-size: 13px; overflow-wrap: anywhere; }
-.late, .error { color: var(--danger); }
+.late, .error, .warn { color: var(--danger); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* ---------- the sky ---------- */

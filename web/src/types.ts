@@ -10,6 +10,10 @@ export type Logos = Record<Route, string | null>;
 export interface Spend {
   spent: number;
   cap: number | null;
+  /** Left under the cap, or null with no cap. */
+  remaining?: number | null;
+  /** warn from 80% of the cap, over at the cap. */
+  level?: 'ok' | 'warn' | 'over';
 }
 
 export interface Snapshot {
@@ -41,7 +45,7 @@ export type ServerEvent =
   | { type: 'cleared' }
   | { type: 'busy'; busy: boolean }
   | { type: 'tasks'; tasks: Task[] }
-  | { type: 'spend'; spent: number; cap?: number | null }
+  | { type: 'spend'; spent: number; cap?: number | null; remaining?: number | null; level?: 'ok' | 'warn' | 'over' }
   | { type: 'keys'; keys: Keys }
   | { type: 'models' }
   | { type: 'devices' }
