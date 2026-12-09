@@ -1,11 +1,14 @@
-import { useState, type DragEvent } from 'react';
+import { useCallback, useState, type DragEvent, type ReactNode } from 'react';
+import { CallScreen } from './call/CallScreen.tsx';
+import { IncomingCall } from './call/IncomingCall.tsx';
+import { useCalls } from './call/useCalls.ts';
 import { Composer, usePhotos } from './components/Composer.tsx';
 import { Messages } from './components/Messages.tsx';
 import { ModelPicker } from './components/ModelPicker.tsx';
 import { AdminSheet } from './components/Admin.tsx';
 import { Pairing, takeLinkCode } from './components/Pairing.tsx';
 import { TasksSheet } from './components/Tasks.tsx';
-import { Background, LogosContext, Modal, Orb, RouteBadge, ToastProvider } from './components/ui.tsx';
+import { Background, LogosContext, Modal, Orb, RouteBadge, ToastProvider, useToast } from './components/ui.tsx';
 import { dueLabel, howCooked, sortTasks } from './format.ts';
 import { Icon } from './icons.tsx';
 import type { Task } from './types.ts';
@@ -80,12 +83,25 @@ function Welcome({ lyra, onKeys, onPhoto }: { lyra: Lyra; onKeys: () => void; on
   );
 }
 
+/** A modal <dialog>, so a call covers any sheet that happens to be open. */
+function CallLayer({ onDismiss, children }: { onDismiss: () => void; children: ReactNode }) {
+  const show = useCallback((dialog: HTMLDialogElement | null) => {
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+  return (
+    <dialog ref={show} className="call-layer" onCancel={(event) => event.preventDefault()} onClose={onDismiss}>
+      {children}
+    </dialog>
+  );
+}
+
 function Chat({ lyra }: { lyra: Lyra }) {
   const [sheet, setSheet] = useState<'tasks' | 'admin' | null>(null);
   const [picking, setPicking] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const tray = usePhotos();
+  const calls = useCalls(lyra, useToast());
   const { model } = lyra;
   const groups = sortTasks(lyra.tasks);
   const dueNow = groups.overdue.length + groups.today.length;
@@ -123,7 +139,7 @@ function Chat({ lyra }: { lyra: Lyra }) {
               <h2>Lyra</h2>
               <span className="presence" role="status">
                 <i className={lyra.connected ? 'dot on' : 'dot'} aria-hidden="true" />
-                {lyra.connected ? (lyra.busy ? 'Typing…' : 'Online') : 'Reconnecting…'}
+                {lyra.connected ? (lyra.busy ? 'Typing…' : <span className="online-word">Online</span>) : 'Reconnecting…'}
               </span>
               <button
                 type="button" className="model-pill" aria-haspopup="dialog"
@@ -135,6 +151,12 @@ function Chat({ lyra }: { lyra: Lyra }) {
                 <Icon name="down" size={12} />
               </button>
             </div>
+            <button type="button" className="square" aria-label="Call Lyra" onClick={() => {
+              setSheet(null);
+              void calls.start();
+            }}>
+              <Icon name="phone" />
+            </button>
             <button
               type="button" className="square mobile-only" aria-label={dueNow ? `Your list, ${dueNow} due` : 'Your list'}
               onClick={() => setSheet('tasks')}
@@ -148,7 +170,7 @@ function Chat({ lyra }: { lyra: Lyra }) {
           </header>
 
           <Messages
-            messages={lyra.messages} pending={lyra.pending} tasks={lyra.tasks}
+            messages={lyra.messages} pending={lyra.pending} tasks={lyra.tasks} calls={lyra.upcomingCalls}
             onOpenPhoto={setPhoto} onResend={lyra.resend} onDiscard={lyra.discard}
             empty={<Welcome lyra={lyra} onKeys={openAdmin} onPhoto={tray.pick} />}
           />
@@ -165,6 +187,7 @@ function Chat({ lyra }: { lyra: Lyra }) {
       <AdminSheet
         open={sheet === 'admin'} onClose={() => setSheet(null)} keys={lyra.keys} spend={lyra.spend}
         catalog={lyra.catalog} reloadCatalog={lyra.loadCatalog} devicesRevision={lyra.devicesRevision}
+        pushKey={lyra.pushKey} upcomingCalls={lyra.upcomingCalls}
       />
       <Modal open={photo !== null} onClose={() => setPhoto(null)} label="Photo" className="viewer">
         <img src={photo ?? ''} alt="Attached photo, full size" />
@@ -172,6 +195,8 @@ function Chat({ lyra }: { lyra: Lyra }) {
           <Icon name="close" />
         </button>
       </Modal>
+      {calls.incoming && <CallLayer onDismiss={calls.decline}><IncomingCall call={calls.incoming} onAnswer={calls.answer} onDecline={calls.decline} /></CallLayer>}
+      {calls.opening !== null && <CallLayer onDismiss={calls.end}><CallScreen lyra={lyra} opening={calls.opening} onEnd={calls.end} /></CallLayer>}
     </div>
   );
 }

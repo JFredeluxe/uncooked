@@ -1,10 +1,12 @@
 import QRCode from 'qrcode';
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { api, errorText } from '../api.ts';
-import { dayName } from '../format.ts';
+import { alertsAllowed, alertsSupported, enableAlerts } from '../call/alerts.ts';
+import { dayName, dueLabel } from '../format.ts';
 import { Icon } from '../icons.tsx';
 import { installer, isInstalled } from '../install.ts';
-import type { Catalog, Device, Keys, Route, Spend } from '../types.ts';
+import type { Call, Catalog, Device, Keys, Route, Spend } from '../types.ts';
+import { VERSION_LABEL } from '../version.ts';
 import { ConfirmButton, Modal, RouteBadge, useToast } from './ui.tsx';
 
 const PROVIDERS: { route: Route; name: string }[] = [
@@ -271,6 +273,70 @@ function Devices({ revision }: { revision: number }) {
   );
 }
 
+function Calls({ pushKey, upcoming }: { pushKey: string; upcoming: Call[] }) {
+  const toast = useToast();
+  const [on, setOn] = useState(alertsAllowed);
+  const [busy, setBusy] = useState(false);
+
+  const enable = async () => {
+    setBusy(true);
+    try {
+      await enableAlerts(pushKey);
+      setOn(true);
+      toast('Call alerts are on for this device');
+    } catch (error) {
+      toast((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const test = () =>
+    api('POST', '/api/calls', { reason: 'a test ring', inSeconds: 8 }).then(
+      () => toast('Ringing in 8 seconds'),
+      (error) => toast(errorText(error)),
+    );
+
+  return (
+    <ul className="panel">
+      <li className="row">
+        <span className="grow">
+          Call alerts on this device
+          <span className="small muted block">
+            {!alertsSupported()
+              ? 'This browser only rings while the app is open.'
+              : on ? 'On. Lyra can buzz you when the app is closed.' : 'Off. She only rings while the app is open.'}
+          </span>
+        </span>
+        {alertsSupported() && !on && (
+          <button type="button" className="pill" onClick={enable} disabled={busy || !pushKey}>Turn on</button>
+        )}
+      </li>
+      <li className="row">
+        <span className="grow">
+          Test ring
+          <span className="small muted block">Close the app after tapping to try the notification.</span>
+        </span>
+        <button type="button" className="pill" onClick={test}>Ring me</button>
+      </li>
+      {upcoming.map((call) => (
+        <li className="row" key={call.id}>
+          <span className="grow">
+            {call.reason || 'Call'}
+            <span className="small muted block">{dueLabel(new Date(call.at).toISOString())}</span>
+          </span>
+          <button
+            type="button" className="pill" aria-label={`Cancel call: ${call.reason || 'no reason'}`}
+            onClick={() => api('DELETE', `/api/calls/${call.id}`).catch((e) => toast(errorText(e)))}
+          >
+            Cancel
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Install() {
   const available = useSyncExternalStore(installer.subscribe, installer.available);
   if (isInstalled()) return null;
@@ -300,9 +366,11 @@ interface Props {
   catalog: Catalog | null;
   reloadCatalog: () => Promise<void>;
   devicesRevision: number;
+  pushKey: string;
+  upcomingCalls: Call[];
 }
 
-export function AdminSheet({ open, onClose, keys, spend, catalog, reloadCatalog, devicesRevision }: Props) {
+export function AdminSheet({ open, onClose, keys, spend, catalog, reloadCatalog, devicesRevision, pushKey, upcomingCalls }: Props) {
   const toast = useToast();
   const clear = () =>
     api('DELETE', '/api/messages').then(
@@ -329,6 +397,11 @@ export function AdminSheet({ open, onClose, keys, spend, catalog, reloadCatalog,
           <Models catalog={catalog} reload={reloadCatalog} />
         </section>
         <section>
+          <h3 className="section-title">Calls</h3>
+          <Calls pushKey={pushKey} upcoming={upcomingCalls} />
+          <p className="small muted note">Calls use your Mistral key for hearing and speaking, or OpenRouter without one.</p>
+        </section>
+        <section>
           <h3 className="section-title">Spending</h3>
           <Spending spend={spend} />
           <p className="small muted note">An estimate. Your provider's dashboard has the real bill.</p>
@@ -345,6 +418,7 @@ export function AdminSheet({ open, onClose, keys, spend, catalog, reloadCatalog,
           </ConfirmButton>
           <p className="small muted note">Your task list stays.</p>
         </section>
+        <p className="small muted center">Uncooked {VERSION_LABEL}</p>
       </div>
     </Modal>
   );

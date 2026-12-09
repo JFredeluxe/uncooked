@@ -1,8 +1,8 @@
 // The server is the source of truth for these shapes. Types only, no runtime import.
 export type {
-  Action, Device, GroupName, Message, Model, ModelGroup, Route, Task,
+  Action, Call, Device, GroupName, Message, Model, ModelGroup, Route, Task,
 } from '../../server/src/types.ts';
-import type { Device, Message, ModelGroup, Route, Task } from '../../server/src/types.ts';
+import type { Call, Device, Message, ModelGroup, Route, Task } from '../../server/src/types.ts';
 
 export type Keys = Record<Route, { last4: string } | null>;
 export type Logos = Record<Route, string | null>;
@@ -20,6 +20,10 @@ export interface Snapshot {
   spend: Spend;
   busy: boolean;
   logos: Logos;
+  ringing: Call | null;
+  upcomingCalls: Call[];
+  /** The server's public key for call notifications. */
+  pushKey: string;
 }
 
 export interface Catalog {
@@ -38,7 +42,9 @@ export type ServerEvent =
   | { type: 'spend'; spent: number; cap?: number | null }
   | { type: 'keys'; keys: Keys }
   | { type: 'models' }
-  | { type: 'devices' };
+  | { type: 'devices' }
+  | { type: 'call'; call: Call; upcoming: Call[] }
+  | { type: 'calls'; upcoming: Call[] };
 
 export interface Photo {
   /** Set once the server has the file. */

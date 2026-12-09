@@ -1,4 +1,4 @@
-# Uncooked
+# Uncooked (Alpha 0.1)
 
 Your own assistant, **Lyra**, in a texting-style app. One private server, synced
 across your devices, no accounts. Runs on your own Mistral and/or OpenRouter keys.
@@ -11,11 +11,31 @@ across your devices, no accounts. Runs on your own Mistral and/or OpenRouter key
 - Model picker grouped by company, cheapest first, Mistral key on top
 - Admin: API keys, custom model IDs, monthly spending cap, paired devices
 - Live sync between every paired device
+- Voice calls: tap the phone icon and talk to Lyra
+- Lyra calls you: ask her ("call me at 6 about the quiz") and she rings
+
+## Calls
+
+Calls use your Mistral key (Voxtral) to hear and speak, or OpenRouter if that is
+the only key you have. Each call costs a little; it counts toward your cap.
+
+- **You call Lyra:** tap the phone at the top. Talk, pause, and she answers.
+  Tap the orb to send without waiting. Headphones help in noisy places.
+- **Lyra calls you:** ask her in chat. With the app open you get a ringing call
+  screen. With it closed you get a notification that buzzes with **Answer** and
+  **Decline**.
+- Turn notifications on first, on each device: **Admin → Calls → Turn on**.
+  **Ring me** tests it.
+
+Calls and notifications need the app opened over **https** (Option A or B below),
+or on `localhost`. A web app cannot take over the screen like a real phone call
+or play your ringtone; that would need a native Android app. Your server has to
+be running at the time of the call.
 
 ## Not built yet
 
-- Calling Lyra, and Lyra ringing your phone (needs a native Android app)
-- Reminders or push notifications
+- A native Android app (full-screen ringing)
+- Reminder notifications other than calls
 - Calendar, email or bank connections. She can't send, cancel or pay anything
 - Voice messages and PDF or other file attachments
 - Fingerprint lock for key changes
@@ -89,7 +109,8 @@ too, so treat backups as private. Chats and photos themselves are not encrypted
 on disk.
 
 Your messages and photos are sent to whichever model you pick, through Mistral or
-OpenRouter, under their terms.
+OpenRouter, under their terms. So is your voice during a call. Call notifications
+travel through your browser maker's push service, encrypted.
 
 ## Development
 

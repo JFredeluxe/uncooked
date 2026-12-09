@@ -14,6 +14,7 @@ const EMPTY: Data = {
   keys: { mistral: null, openrouter: null },
   spend: { spent: 0, cap: null },
   logos: { mistral: null, openrouter: null },
+  ringing: null, upcomingCalls: [], pushKey: '',
 };
 
 function upsert(list: Message[], message: Message): Message[] {
@@ -32,6 +33,12 @@ function reduce(data: Data, change: Change): Data {
     case 'tasks': return { ...data, tasks: change.tasks };
     case 'spend': return { ...data, spend: { spent: change.spent, cap: change.cap === undefined ? data.spend.cap : change.cap } };
     case 'keys': return { ...data, keys: change.keys };
+    case 'calls': return { ...data, upcomingCalls: change.upcoming };
+    case 'call': {
+      const { call, upcoming } = change;
+      const ringing = call.status === 'ringing' ? call : data.ringing?.id === call.id ? null : data.ringing;
+      return { ...data, ringing, upcomingCalls: upcoming };
+    }
     default: return data;
   }
 }
@@ -193,6 +200,15 @@ export function useLyra() {
     enqueue(item);
   }, [enqueue]);
 
+  /** Something said on a call. Throws if it can't be sent. */
+  const sendSpoken = useCallback(async (text: string) => {
+    const { message } = await api<{ message: Message }>('POST', '/api/messages', {
+      text, images: [], clientId: uuid(), timeZone: timeZone(), voice: true,
+    });
+    dispatch({ type: 'message', message });
+    return message;
+  }, []);
+
   const discard = useCallback((clientId: string) => {
     setPending((list) => list.filter((p) => p.clientId !== clientId));
   }, []);
@@ -207,7 +223,7 @@ export function useLyra() {
   return {
     status, connected, catalog, model, pending, devicesRevision,
     ...data,
-    send, discard, reload, loadCatalog,
+    send, sendSpoken, discard, reload, loadCatalog,
     resend: enqueue,
   };
 }

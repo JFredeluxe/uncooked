@@ -10,7 +10,7 @@
     "skipLibCheck": true,
     "verbatimModuleSyntax": true,
     "rewriteRelativeImportExtensions": true,
-    "rootDir": ".",
+    "rootDir": "..",
     "noEmit": true
   },
   "include": ["src", "test"]

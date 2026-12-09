@@ -53,10 +53,41 @@ const json = (response: ServerResponse, status: number, value: unknown) => {
 const textOf = (content: unknown): string =>
   typeof content === 'string' ? content : ((content as any[]) ?? []).map((p) => p.text ?? '').join(' ');
 
+/** A short beep as a WAV file, standing in for speech. */
+export function beep(seconds = 0.4): Buffer {
+  const rate = 16_000;
+  const samples = Math.round(rate * seconds);
+  const wav = Buffer.alloc(44 + samples * 2);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + samples * 2, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++) wav.writeInt16LE(Math.round(Math.sin(i / 6) * 3000), 44 + i * 2);
+  return wav;
+}
+
+const drain = async (request: IncomingMessage) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
+};
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function startFakeProvider(options: { reply?: (text: string) => string | null; chunkDelay?: number } = {}) {
+export async function startFakeProvider(
+  options: { reply?: (text: string) => string | null; chunkDelay?: number; heard?: () => string } = {},
+) {
   const seen: Seen[] = [];
+  const spoken: { route: string; input: string }[] = [];
+  const heard: { route: string; bytes: number }[] = [];
 
   const server = createServer(async (request, response) => {
     const url = request.url ?? '';
@@ -66,6 +97,17 @@ export async function startFakeProvider(options: { reply?: (text: string) => str
 
     if (url.endsWith('/models')) return json(response, 200, { data: route === 'mistral' ? MISTRAL_MODELS : ROUTER_MODELS });
     if (url.endsWith('/key')) return json(response, 200, { data: {} });
+    if (url.endsWith('/audio/transcriptions')) {
+      heard.push({ route, bytes: (await drain(request)).length });
+      return json(response, 200, { text: options.heard?.() ?? 'what is due this week' });
+    }
+    if (url.endsWith('/audio/speech')) {
+      const body = await readBody(request);
+      spoken.push({ route, input: body.input });
+      if (route === 'mistral') return json(response, 200, { audio_data: beep().toString('base64') });
+      response.writeHead(200, { 'content-type': 'audio/mpeg' });
+      return response.end(beep());
+    }
     if (!url.endsWith('/chat/completions')) return json(response, 404, { message: 'nope' });
 
     const body = await readBody(request);
@@ -86,6 +128,12 @@ export async function startFakeProvider(options: { reply?: (text: string) => str
       send({ choices: [], usage: { prompt_tokens: 1000, completion_tokens: 500 } });
       response.end('data: [DONE]\n\n');
     };
+
+    if (/call me/i.test(text) && body.tools && last.role !== 'tool') {
+      const args = JSON.stringify({ reason: 'your dentist visit', at: new Date(Date.now() + 3600_000).toISOString() });
+      delta({ tool_calls: [{ index: 0, id: 'callxx001', type: 'function', function: { name: 'schedule_call', arguments: args } }] });
+      return done();
+    }
 
     const wantsTask = /remind me|add|syllabus/i.test(text) && body.tools;
     if (wantsTask && last.role !== 'tool') {
@@ -116,6 +164,8 @@ export async function startFakeProvider(options: { reply?: (text: string) => str
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     seen,
+    spoken,
+    heard,
     mistralBaseUrl: `${base}/mistral`,
     openrouterBaseUrl: `${base}/openrouter`,
     close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),

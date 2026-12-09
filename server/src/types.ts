@@ -27,7 +27,8 @@ export interface ModelGroup {
 export type MessageStatus = 'ok' | 'streaming' | 'stopped' | 'error';
 
 export interface Action {
-  type: 'task_added' | 'task_updated' | 'task_done';
+  type: 'task_added' | 'task_updated' | 'task_done' | 'call_scheduled';
+  /** The task, or for call_scheduled the call. */
   taskId: string;
   title: string;
   due: string | null;
@@ -62,4 +63,16 @@ export interface Device {
   name: string;
   createdAt: number;
   lastSeen: number;
+}
+
+export type CallStatus = 'scheduled' | 'ringing' | 'answered' | 'declined' | 'missed' | 'cancelled';
+
+/** A call Lyra makes to the user. */
+export interface Call {
+  id: string;
+  reason: string;
+  /** When it should ring, in ms since 1970. */
+  at: number;
+  status: CallStatus;
+  createdAt: number;
 }

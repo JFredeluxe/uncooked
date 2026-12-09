@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { api, errorText } from '../api.ts';
 import { clock, dayName, dueLabel } from '../format.ts';
 import { Icon, Ticks } from '../icons.tsx';
-import type { Action, Message, Pending, Task } from '../types.ts';
+import type { Action, Call, Message, Pending, Task } from '../types.ts';
 import { useToast } from './ui.tsx';
 
 const MARKDOWN: Components = {
@@ -33,7 +33,28 @@ const ACTION_TITLES: Record<Action['type'], string> = {
   task_added: 'Added',
   task_updated: 'Updated',
   task_done: 'Marked done',
+  call_scheduled: 'Call set',
 };
+
+function CallCard({ action, waiting }: { action: Action; waiting: boolean }) {
+  const toast = useToast();
+  return (
+    <div className={waiting ? 'card' : 'card undone'}>
+      <span className="card-icon"><Icon name="phone" size={22} /></span>
+      <span className="card-text">
+        <strong>{action.title}</strong>
+        <span className="muted small">
+          {waiting && action.due ? `${ACTION_TITLES.call_scheduled}, ${dueLabel(action.due)}` : 'No longer waiting to ring'}
+        </span>
+      </span>
+      {waiting && (
+        <button type="button" className="pill" onClick={() => api('DELETE', `/api/calls/${action.taskId}`).catch((e) => toast(errorText(e)))}>
+          Cancel
+        </button>
+      )}
+    </div>
+  );
+}
 
 function ActionCard({ action, task }: { action: Action; task: Task | undefined }) {
   const toast = useToast();
@@ -65,16 +86,20 @@ function ActionCard({ action, task }: { action: Action; task: Task | undefined }
   );
 }
 
-const Reply = memo(function Reply({ message, tasks, latest, onRetry }: {
-  message: Message; tasks: Task[]; latest: boolean; onRetry: (id: string) => void;
+const Reply = memo(function Reply({ message, tasks, calls, latest, onRetry }: {
+  message: Message; tasks: Task[]; calls: Call[]; latest: boolean; onRetry: (id: string) => void;
 }) {
   const { text, status, actions } = message;
   const typing = status === 'streaming' && !text;
   return (
     <div className="turn lyra">
-      {actions.map((action, index) => (
-        <ActionCard key={index} action={action} task={tasks.find((t) => t.id === action.taskId)} />
-      ))}
+      {actions.map((action, index) =>
+        action.type === 'call_scheduled' ? (
+          <CallCard key={index} action={action} waiting={calls.some((c) => c.id === action.taskId)} />
+        ) : (
+          <ActionCard key={index} action={action} task={tasks.find((t) => t.id === action.taskId)} />
+        ),
+      )}
       {typing && (
         <div className="bubble in typing" role="status" aria-label="Lyra is typing"><i /><i /><i /></div>
       )}
@@ -107,13 +132,14 @@ interface Props {
   messages: Message[];
   pending: Pending[];
   tasks: Task[];
+  calls: Call[];
   empty: ReactNode;
   onOpenPhoto: (url: string) => void;
   onResend: (item: Pending) => void;
   onDiscard: (clientId: string) => void;
 }
 
-export function Messages({ messages, pending, tasks, empty, onOpenPhoto, onResend, onDiscard }: Props) {
+export function Messages({ messages, pending, tasks, calls, empty, onOpenPhoto, onResend, onDiscard }: Props) {
   const toast = useToast();
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -176,7 +202,7 @@ export function Messages({ messages, pending, tasks, empty, onOpenPhoto, onResen
               <Fragment key={message.id}>
                 {divider}
                 {message.role === 'assistant' ? (
-                  <Reply message={message} tasks={tasks} latest={message.id === lastReplyId} onRetry={retry} />
+                  <Reply message={message} tasks={tasks} calls={calls} latest={message.id === lastReplyId} onRetry={retry} />
                 ) : (
                   <div className="turn you">
                     <Photos urls={message.images.map((id) => `/api/images/${id}`)} onOpen={onOpenPhoto} />

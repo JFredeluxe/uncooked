@@ -27,7 +27,7 @@ export class ProviderError extends Error {}
 const LABEL: Record<Route, string> = { mistral: 'Mistral', openrouter: 'OpenRouter' };
 const IDLE_MS = 90_000;
 
-function explain(route: Route, status: number, body: string): string {
+export function explain(route: Route, status: number, body: string): string {
   const who = LABEL[route];
   if (status === 401 || status === 403) return `${who} rejected your key. Check it in Admin.`;
   if (status === 402) return `${who} says you're out of credits.`;

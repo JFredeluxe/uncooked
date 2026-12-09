@@ -29,6 +29,9 @@ export class ChatEngine {
     this.hub = hub;
   }
 
+  /** Set by the app, so a call Lyra sets up while chatting is picked up at once. */
+  onCallsChanged: () => void = () => {};
+
   get busy(): boolean {
     return this.running !== null;
   }
@@ -127,9 +130,10 @@ export class ChatEngine {
           const { result, action } = runTool(this.store, call.function.name, call.function.arguments);
           if (action) {
             actions.push(action);
-            this.hub.broadcast({ type: 'tasks', tasks: this.store.listTasks() });
+            if (action.type !== 'call_scheduled') this.hub.broadcast({ type: 'tasks', tasks: this.store.listTasks() });
             push(true);
           }
+          if (call.function.name.endsWith('_call')) this.onCallsChanged();
           messages.push({
             role: 'tool',
             tool_call_id: call.id,
@@ -175,6 +179,11 @@ export class ChatEngine {
       throw new ProviderError(`${model.name} can't see photos. Pick a model with the photo icon, then retry.`);
     }
 
+    // Was the newest text spoken on a call? Then the reply gets read aloud.
+    const onCall = this.store.getSetting('voiceSeq', 0) === upToSeq;
+    const lastCall = this.store.getSetting<{ reason: string; answeredAt: number } | null>('lastCall', null);
+    const calledAbout = lastCall && Date.now() - lastCall.answeredAt < 30 * 60_000 ? lastCall.reason : null;
+
     const messages: ChatMessage[] = [
       {
         role: 'system',
@@ -183,6 +192,8 @@ export class ChatEngine {
           timeZone: this.store.getSetting('timeZone', 'UTC'),
           tasks: this.store.listTasks(),
           canUseTools: model.tools,
+          calls: this.store.callsWith('scheduled'),
+          voice: onCall ? { calledAbout } : undefined,
         }),
       },
     ];
@@ -192,7 +203,11 @@ export class ChatEngine {
     for (const m of history.slice(Math.max(start, 0))) {
       if (m.role === 'assistant') {
         // Plain sentences only: bracketed "tool log" text gets copied by models instead of using the tool.
-        messages.push({ role: 'assistant', content: m.text || `Saved to your list: ${m.actions.map((a) => a.title).join(', ')}` });
+        const content = m.text || `Done: ${m.actions.map((a) => a.title).join(', ')}`;
+        // Notes about calls can land next to a reply. Providers want turns to alternate.
+        const last = messages.at(-1);
+        if (last?.role === 'assistant') last.content = `${last.content}\n\n${content}`;
+        else messages.push({ role: 'assistant', content });
         continue;
       }
       if (m.images.length === 0) {
@@ -210,6 +225,8 @@ export class ChatEngine {
       for (const url of urls) parts.push({ type: 'image_url', image_url: { url } });
       messages.push({ role: 'user', content: parts });
     }
+    // A "missed call" note can arrive after the text being answered. It must not be last.
+    while (messages.at(-1)?.role === 'assistant') messages.pop();
     return messages;
   }
 }

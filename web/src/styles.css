@@ -710,3 +710,64 @@ section > .primary { margin-top: 10px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- calls ---------- */
+
+.call-layer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  background: radial-gradient(120% 70% at 50% 28%, #33215f 0%, var(--bg) 70%);
+}
+.call-screen {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  justify-items: center;
+  gap: 14px;
+  height: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: calc(40px + env(safe-area-inset-top)) 24px calc(36px + env(safe-area-inset-bottom));
+  text-align: center;
+}
+.call-screen header h2 { font-size: 32px; line-height: 1.1; }
+.call-orb { --level: 0; display: grid; place-items: center; width: 220px; height: 220px; }
+.call-orb button { padding: 0; border: 0; border-radius: 50%; background: none; }
+.call-orb button:disabled { opacity: 1; }
+.call-orb .orb { transform: scale(calc(1 + var(--level) * 0.18)); transition: transform 90ms linear; }
+.call-orb.thinking .orb, .call-orb.connecting .orb { animation: pulse 0.9s ease-in-out infinite alternate; }
+.call-orb.talking .orb { animation: breathe 0.7s ease-in-out infinite alternate; }
+.call-orb.ringing .orb { animation: breathe 0.55s ease-in-out infinite alternate; }
+.call-orb.problem .orb { filter: grayscale(0.8); }
+@keyframes breathe { to { transform: scale(1.1); box-shadow: 0 0 44px rgba(150, 100, 255, 0.9), inset 0 0 8px rgba(255, 255, 255, 0.45); } }
+.call-phase { min-height: 20px; color: var(--muted); }
+.captions { width: 100%; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; font-size: 17px; }
+.call-buttons { display: flex; gap: 56px; align-items: flex-start; }
+.call-buttons > div { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.round {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  border: 1px solid var(--panel-edge);
+  background: var(--panel);
+}
+.round.on { background: #fff; color: var(--bg); }
+.round.hang-up { border: 0; background: #e5394f; }
+.round.hang-up svg { transform: rotate(135deg); }
+.round.answer { border: 0; background: #1fae59; }
+@media (prefers-reduced-motion: reduce) {
+  .call-orb .orb { animation: none !important; transition: none; transform: none; }
+}
+
+/* On small phones the green dot says "online", leaving room for the model's name. */
+@media (max-width: 420px) {
+  .online-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .presence { position: relative; min-height: 20px; }
+}

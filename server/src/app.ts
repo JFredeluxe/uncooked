@@ -7,14 +7,18 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { CallCenter, openingLine } from './calls.ts';
 import { ChatEngine } from './chat.ts';
 import type { Config } from './config.ts';
 import { Vault } from './crypto.ts';
 import { Hub } from './hub.ts';
 import { Images, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, sniffImage } from './images.ts';
 import { Models } from './models.ts';
+import { ProviderError } from './provider.ts';
+import { Push, type Send } from './push.ts';
 import { Store } from './store.ts';
 import { ROUTES, type Device, type Route } from './types.ts';
+import { MAX_AUDIO_BYTES, MAX_SPOKEN_CHARS, Voice, wavSeconds } from './voice.ts';
 
 const COOKIE = 'lyra_session';
 const COOKIE_AGE = 400 * 24 * 60 * 60; // the longest browsers allow
@@ -45,6 +49,14 @@ const Bodies = {
     images: z.array(z.uuid()).max(MAX_IMAGES_PER_MESSAGE).default([]),
     clientId: z.uuid(),
     timeZone: z.string().max(60).optional(),
+    /** Said on a call, so the reply is written to be spoken. */
+    voice: z.boolean().optional(),
+  }),
+  speak: z.object({ text: z.string().trim().min(1).max(MAX_SPOKEN_CHARS) }),
+  call: z.object({ reason: z.string().trim().max(200).default(''), inSeconds: z.number().int().min(0).max(3600).default(0) }),
+  push: z.object({
+    endpoint: z.url({ protocol: /^https$/ }).max(1000),
+    keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
   }),
   model: z.object({ key: z.string().min(3).max(200) }),
   customModel: z.object({ route, id: z.string().trim().regex(/^[\w./:~-]{2,120}$/, 'That does not look like a model ID.') }),
@@ -97,7 +109,7 @@ function setSession(request: FastifyRequest, reply: FastifyReply, token: string)
   });
 }
 
-export async function buildApp(config: Config) {
+export async function buildApp(config: Config, overrides: { sendPush?: Send; ringMs?: number } = {}) {
   mkdirSync(config.dataDir, { recursive: true });
   const store = new Store(config.dataDir, new Vault(config.dataDir, config.secretKey));
   store.recoverInterrupted();
@@ -105,6 +117,14 @@ export async function buildApp(config: Config) {
   const models = new Models(config, store);
   const images = new Images(config.dataDir, store);
   const engine = new ChatEngine(config, store, models, images, hub);
+  const voice = new Voice(config, store);
+  const calls = new CallCenter(store, hub, overrides.ringMs);
+  const push = new Push(config, store, overrides.sendPush);
+  push.follow(calls);
+  engine.onCallsChanged = () => {
+    hub.broadcast({ type: 'calls', upcoming: calls.upcoming() });
+    calls.tick();
+  };
 
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 256 * 1024, forceCloseConnections: true });
 
@@ -137,7 +157,13 @@ export async function buildApp(config: Config) {
     (_request, payload, done) => done(null, payload),
   );
 
+  app.addContentTypeParser('audio/wav', { parseAs: 'buffer', bodyLimit: MAX_AUDIO_BYTES }, (_request, payload, done) =>
+    done(null, payload),
+  );
+
   app.setErrorHandler((error: Error & { statusCode?: number }, _request, reply) => {
+    // Problems at Mistral or OpenRouter have messages written for the user.
+    if (error instanceof ProviderError) return reply.status(502).send({ error: error.message });
     const status = error.statusCode ?? 500;
     if (status >= 500) console.error(error);
     reply.status(status).send({ error: status >= 500 ? 'Something broke on the server.' : error.message });
@@ -220,6 +246,9 @@ export async function buildApp(config: Config) {
     spend: spend(),
     busy: engine.busy,
     logos: { mistral: logo('mistral'), openrouter: logo('openrouter') },
+    ringing: calls.ringing(),
+    upcomingCalls: calls.upcoming(),
+    pushKey: push.publicKey,
   }));
 
   app.get('/api/ws', { websocket: true }, (socket, request) => {
@@ -240,6 +269,7 @@ export async function buildApp(config: Config) {
     if (input.images.some((id) => !store.imageMime(id))) throw new HttpError(400, 'A photo failed to upload. Add it again.');
     if (input.timeZone && validTimeZone(input.timeZone)) store.setSetting('timeZone', input.timeZone);
     const message = store.addMessage({ role: 'user', text, images: input.images, clientId: input.clientId });
+    if (input.voice) store.setSetting('voiceSeq', message.seq);
     hub.broadcast({ type: 'message', message });
     engine.kick();
     return reply.status(201).send({ message });
@@ -286,6 +316,52 @@ export async function buildApp(config: Config) {
     const image = await images.read(request.params.id);
     if (!image) throw new HttpError(404, 'Photo not found.');
     return reply.header('cache-control', 'private, max-age=31536000, immutable').type(image.mime).send(image.data);
+  });
+
+  // --- calls ---
+
+  app.post('/api/voice/hear', { bodyLimit: MAX_AUDIO_BYTES }, async (request) => {
+    const data = request.body;
+    const seconds = Buffer.isBuffer(data) ? wavSeconds(data) : null;
+    if (!Buffer.isBuffer(data) || seconds === null) throw new HttpError(415, 'Send a WAV recording.');
+    const text = await voice.hear(data, seconds);
+    hub.broadcast({ type: 'spend', ...spend() });
+    return { text };
+  });
+
+  app.post('/api/voice/say', async (request, reply) => {
+    const audio = await voice.say(body(Bodies.speak, request).text);
+    hub.broadcast({ type: 'spend', ...spend() });
+    return reply.type('audio/mpeg').send(audio);
+  });
+
+  app.post('/api/calls', async (request, reply) => {
+    const { reason, inSeconds } = body(Bodies.call, request);
+    if (calls.upcoming().length >= 20) throw new HttpError(409, 'There are already 20 calls waiting.');
+    const call = calls.schedule(reason, Date.now() + inSeconds * 1000);
+    calls.tick();
+    return reply.status(201).send({ call });
+  });
+
+  app.post<{ Params: { id: string } }>('/api/calls/:id/answer', async (request) => {
+    const call = calls.answer(request.params.id);
+    if (!call) throw new HttpError(409, 'That call is no longer ringing.');
+    return { call, opening: openingLine(call) };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/calls/:id/decline', async (request) => {
+    if (!calls.decline(request.params.id)) throw new HttpError(409, 'That call is no longer ringing.');
+    return { ok: true };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/calls/:id', async (request) => {
+    if (!calls.cancel(request.params.id)) throw new HttpError(404, 'That call is not waiting any more.');
+    return { ok: true };
+  });
+
+  app.put('/api/push', async (request) => {
+    store.setPushTarget(request.device!.id, body(Bodies.push, request));
+    return { ok: true };
   });
 
   // --- models ---
@@ -395,7 +471,11 @@ export async function buildApp(config: Config) {
     return reply.status(404).send({ error: 'Not found.' });
   });
 
+  calls.start();
+
   app.addHook('preClose', async () => {
+    push.stop();
+    calls.stop();
     engine.stop();
     hub.closeAll();
   });
@@ -404,5 +484,5 @@ export async function buildApp(config: Config) {
     store.close();
   });
 
-  return { app, store, engine, models };
+  return { app, store, engine, models, calls };
 }

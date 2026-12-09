@@ -2,6 +2,13 @@ import { z } from 'zod';
 import type { Store } from './store.ts';
 import type { Action, Task } from './types.ts';
 
+const when = z
+  .string()
+  .refine(
+    (v) => /^\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:?\d{2})$/.test(v) && !Number.isNaN(Date.parse(v)),
+    'needs a date, time and UTC offset, e.g. 2026-12-10T18:00:00-05:00',
+  );
+
 const due = z
   .string()
   .describe('ISO 8601 date and time with UTC offset, e.g. 2026-12-10T23:59:00-05:00')
@@ -25,6 +32,17 @@ const SCHEMAS = {
   list_tasks: {
     description: 'Read the user\'s task list.',
     params: z.object({ include_done: z.boolean().optional() }),
+  },
+  schedule_call: {
+    description: 'Ring the user\'s phone like a call, now or later. Only when they ask to be called.',
+    params: z.object({
+      reason: z.string().max(200).describe('Completes the sentence "I\'m calling about ...", e.g. "your 3pm dentist visit"'),
+      at: when.optional().describe('ISO 8601 date and time with UTC offset. Leave out to call right now.'),
+    }),
+  },
+  cancel_call: {
+    description: 'Cancel a call that has not rung yet.',
+    params: z.object({ id: z.string() }),
   },
 } as const;
 
@@ -72,6 +90,23 @@ export function runTool(store: Store, name: string, rawArgs: string): { result: 
       const { id } = parsed.data as z.infer<typeof SCHEMAS.complete_task.params>;
       const task = store.updateTask(id, { done: true });
       return task ? done('task_done', task) : missing;
+    }
+    case 'schedule_call': {
+      const args = parsed.data as z.infer<typeof SCHEMAS.schedule_call.params>;
+      const at = args.at ? Date.parse(args.at) : Date.now();
+      if (at < Date.now() - 60_000) return { result: { error: 'That time has already passed. Ask for a new one.' } };
+      if (store.callsWith('scheduled').length >= 20) return { result: { error: 'There are already 20 calls waiting.' } };
+      const call = store.addCall(args.reason.trim(), at);
+      return {
+        result: { ok: true, call: { id: call.id, at: new Date(call.at).toISOString(), reason: call.reason } },
+        action: { type: 'call_scheduled', taskId: call.id, title: call.reason || 'Call', due: new Date(call.at).toISOString() },
+      };
+    }
+    case 'cancel_call': {
+      const { id } = parsed.data as z.infer<typeof SCHEMAS.cancel_call.params>;
+      return store.moveCall(id, 'scheduled', 'cancelled')
+        ? { result: { ok: true } }
+        : { result: { error: 'No call is waiting with that id.' } };
     }
     case 'list_tasks': {
       const args = parsed.data as z.infer<typeof SCHEMAS.list_tasks.params>;

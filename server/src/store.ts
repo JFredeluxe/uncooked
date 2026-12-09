@@ -4,7 +4,7 @@ import path from 'node:path';
 // SQLite that ships inside Node, so installing never needs a compiler.
 import { DatabaseSync } from 'node:sqlite';
 import { hashToken, newPairCode, newToken, normalizeCode, type Vault } from './crypto.ts';
-import type { Action, Device, Message, MessageStatus, Route, Task } from './types.ts';
+import type { Action, Call, CallStatus, Device, Message, MessageStatus, Route, Task } from './types.ts';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS devices (
@@ -28,7 +28,19 @@ CREATE TABLE IF NOT EXISTS tasks (
   done INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS spend (month TEXT PRIMARY KEY, usd REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS calls (
+  id TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS push_targets (
+  device_id TEXT PRIMARY KEY, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL
+);
 `;
+
+/** Where to reach a closed app. The same shape browsers hand out. */
+export interface PushTarget {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
 
 interface MessageRow {
   seq: number; id: string; role: 'user' | 'assistant'; text: string; images: string; actions: string;
@@ -36,6 +48,7 @@ interface MessageRow {
 }
 interface TaskRow { id: string; title: string; note: string; due: string | null; done: number; created_at: number }
 interface DeviceRow { id: string; name: string; created_at: number; last_seen: number }
+interface CallRow { id: string; reason: string; at: number; status: CallStatus; created_at: number }
 
 const toMessage = (r: MessageRow): Message => ({
   seq: r.seq, id: r.id, role: r.role, text: r.text,
@@ -48,6 +61,8 @@ const toTask = (r: TaskRow): Task => ({
 const toDevice = (r: DeviceRow): Device => ({
   id: r.id, name: r.name, createdAt: r.created_at, lastSeen: r.last_seen,
 });
+
+const toCall = (r: CallRow): Call => ({ id: r.id, reason: r.reason, at: r.at, status: r.status, createdAt: r.created_at });
 
 export class Store {
   readonly db: DatabaseSync;
@@ -139,7 +154,30 @@ export class Store {
   }
 
   removeDevice(id: string): boolean {
+    this.db.prepare('DELETE FROM push_targets WHERE device_id = ?').run(id);
     return this.db.prepare('DELETE FROM devices WHERE id = ?').run(id).changes > 0;
+  }
+
+  // --- push ---
+
+  setPushTarget(deviceId: string, target: PushTarget): void {
+    this.transaction(() => {
+      // A browser that was paired again keeps its subscription under the new device.
+      this.db.prepare('DELETE FROM push_targets WHERE endpoint = ? OR device_id = ?').run(target.endpoint, deviceId);
+      this.db
+        .prepare('INSERT INTO push_targets (device_id, endpoint, p256dh, auth) VALUES (?, ?, ?, ?)')
+        .run(deviceId, target.endpoint, target.keys.p256dh, target.keys.auth);
+    });
+  }
+
+  pushTargets(): PushTarget[] {
+    const rows = this.db.prepare('SELECT endpoint, p256dh, auth FROM push_targets').all() as unknown as
+      { endpoint: string; p256dh: string; auth: string }[];
+    return rows.map((r) => ({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }));
+  }
+
+  removePushTarget(endpoint: string): void {
+    this.db.prepare('DELETE FROM push_targets WHERE endpoint = ?').run(endpoint);
   }
 
   // --- API keys (write-only from the app's point of view) ---
@@ -282,6 +320,33 @@ export class Store {
 
   deleteTask(id: string): boolean {
     return this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes > 0;
+  }
+
+  // --- calls ---
+
+  addCall(reason: string, at: number): Call {
+    const id = randomUUID();
+    this.db
+      .prepare(`INSERT INTO calls (id, reason, at, status, created_at) VALUES (?, ?, ?, 'scheduled', ?)`)
+      .run(id, reason, at, Date.now());
+    return this.getCall(id)!;
+  }
+
+  getCall(id: string): Call | null {
+    const row = this.db.prepare('SELECT * FROM calls WHERE id = ?').get(id) as CallRow | undefined;
+    return row ? toCall(row) : null;
+  }
+
+  /** Calls in a given state, soonest first. */
+  callsWith(status: CallStatus): Call[] {
+    return (this.db.prepare('SELECT * FROM calls WHERE status = ? ORDER BY at, created_at').all(status) as unknown as CallRow[])
+      .map(toCall);
+  }
+
+  /** Moves a call on, but only from the state the caller expects. Null if it had already moved. */
+  moveCall(id: string, from: CallStatus, to: CallStatus): Call | null {
+    const changed = this.db.prepare('UPDATE calls SET status = ? WHERE id = ? AND status = ?').run(to, id, from).changes;
+    return changed ? this.getCall(id) : null;
   }
 
   // --- spend ---

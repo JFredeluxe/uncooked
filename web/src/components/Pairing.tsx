@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api, errorText } from '../api.ts';
 import { guessDeviceName } from '../format.ts';
+import { VERSION_LABEL } from '../version.ts';
 import { Orb } from './ui.tsx';
 
 /** Pulls a code out of a pairing link, then removes it from the address bar. */
@@ -59,6 +60,7 @@ export function Pairing({ linkCode, onPaired }: { linkCode: string; onPaired: ()
           Get a code from Admin on a device that is already paired. Setting up for the first time? Your server prints
           one when it starts.
         </p>
+        <p className="muted small">{VERSION_LABEL}</p>
       </form>
     </main>
   );

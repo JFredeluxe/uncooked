@@ -1,7 +1,7 @@
 // Drives the built app in a real browser against a fake Mistral/OpenRouter.
 // Needs Playwright and a Chromium: node scripts/e2e.mjs (after `npm run build`).
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -42,6 +42,35 @@ let log = '';
 server.stdout.on('data', (d) => (log += d));
 server.stderr.on('data', (d) => (log += d));
 
+/** A fake microphone: someone talks for a second and a half, then goes quiet. Loops. */
+function talking() {
+  const rate = 48_000;
+  const samples = rate * 5;
+  const wav = Buffer.alloc(44 + samples * 2);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + samples * 2, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(samples * 2, 40);
+  for (let i = rate; i < rate * 2.5; i++) {
+    const t = i / rate;
+    // Syllable-like bursts, so noise suppression doesn't treat it as a hum.
+    const loudness = 0.25 + 0.75 * Math.abs(Math.sin(t * Math.PI * 4));
+    const voice = Math.sin(2 * Math.PI * (180 + 60 * Math.sin(t * 9)) * t) + 0.5 * Math.sin(2 * Math.PI * 700 * t) + (Math.random() - 0.5);
+    wav.writeInt16LE(Math.round(voice * loudness * 8000), 44 + i * 2);
+  }
+  const file = path.join(dataDir, 'talking.wav');
+  writeFileSync(file, wav);
+  return file;
+}
+
 const waitFor = async (test, what) => {
   for (let i = 0; i < 100; i++) {
     const value = await test();
@@ -61,7 +90,13 @@ const step = (text) => console.log('  ok', text);
 let browser;
 try {
   const code = await waitFor(() => log.match(/\b[A-Z2-9]{4}-[A-Z2-9]{4}\b/)?.[0], 'setup code');
-  browser = await chromium.launch();
+  browser = await chromium.launch({
+    channel: 'chromium', // the stripped-down headless build can't show notifications
+    args: [
+      '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
+      `--use-file-for-fake-audio-capture=${talking()}`, '--autoplay-policy=no-user-gesture-required',
+    ],
+  });
 
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, timezoneId: 'America/New_York',
     userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Mobile Safari/537.36',
@@ -72,6 +107,7 @@ try {
 
   await p.goto(`${base}/#pair=${code}`);
   await p.getByRole('button', { name: 'Pair device' }).waitFor();
+  await p.getByText('Alpha 0.1').waitFor();
   await shot(p, '01-pairing');
   await p.getByRole('button', { name: 'Pair device' }).click();
   await p.getByRole('heading', { name: 'Wake Lyra up' }).waitFor();
@@ -229,6 +265,83 @@ try {
   await d.getByRole('button', { name: 'Pair device' }).waitFor();
   step('removing a device signs it out');
 
+  await p.getByRole('button', { name: 'Ring me' }).waitFor();
+  await p.getByRole('button', { name: 'Back to chat' }).click();
+
+  // You call Lyra: she greets, hears you, answers out loud.
+  await phone.grantPermissions(['microphone', 'notifications'], { origin: base });
+  const heardBefore = provider.heard.length;
+  await p.getByRole('button', { name: 'Call Lyra' }).click();
+  const onCall = p.getByRole('dialog', { name: 'Call with Lyra' });
+  await onCall.getByText('Listening').waitFor({ timeout: 15_000 });
+  await shot(p, '16-call-listening');
+  await onCall.getByText('You: what is due this week').waitFor({ timeout: 20_000 });
+  await onCall.getByText('you said: what is due this week').waitFor();
+  await shot(p, '17-call-answering');
+  assert.ok(provider.heard.length > heardBefore && provider.heard.at(-1).bytes > 20_000, 'a real recording was uploaded');
+  assert.equal(provider.spoken[0].input, "Hey! What's up?");
+  await waitFor(() => provider.spoken.some((s) => s.input.includes('you said: what is due this week')), 'spoken reply');
+  assert.match(provider.seen.at(-1).body.messages[0].content, /on a voice call/);
+  await onCall.getByRole('button', { name: 'Mute' }).click();
+  await onCall.getByRole('button', { name: 'Hang up' }).click();
+  await onCall.waitFor({ state: 'detached' });
+  step('holds a voice call');
+
+  // Lyra calls you: ring screen, answer, then decline the next one.
+  const ring = (reason) => p.evaluate(async (why) => {
+    await fetch('/api/calls', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason: why }) });
+  }, reason);
+  await ring('your econ quiz');
+  const incoming = p.getByRole('alertdialog', { name: 'Lyra is calling' });
+  await incoming.getByText('About your econ quiz').waitFor();
+  await shot(p, '18-incoming');
+  await incoming.getByRole('button', { name: 'Answer' }).click();
+  await onCall.getByText("Hey, it's Lyra. I'm calling about your econ quiz.").waitFor();
+  await onCall.getByRole('button', { name: 'Hang up' }).click();
+  await ring('rent');
+  await incoming.getByRole('button', { name: 'Decline' }).click();
+  await incoming.waitFor({ state: 'detached' });
+  await p.getByText('I was calling about rent.').waitFor();
+  step('rings, answers and declines');
+
+  // Tapping Answer on a notification opens the app straight into the call.
+  const id = await p.evaluate(async () => {
+    const response = await fetch('/api/calls', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason: 'the bus' }),
+    });
+    return (await response.json()).call.id;
+  });
+  const opened = await phone.newPage();
+  watch(opened, 'opened');
+  await opened.goto(`${base}/#answer=${id}`);
+  const picked = opened.getByRole('dialog', { name: 'Call with Lyra' });
+  await picked.getByText("Hey, it's Lyra. I'm calling about the bus.").waitFor();
+  await incoming.waitFor({ state: 'detached' });
+  assert.equal(new URL(opened.url()).hash, '');
+  await picked.getByRole('button', { name: 'Hang up' }).click();
+  await opened.close();
+  step('answers from a notification link');
+
+  // A closed-app notification, pushed straight into the service worker.
+  const cdp = await phone.newCDPSession(p);
+  const registrations = [];
+  cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => registrations.push(...e.registrations));
+  await cdp.send('ServiceWorker.enable');
+  const registration = await waitFor(() => registrations.find((r) => !r.isDeleted), 'service worker');
+  await cdp.send('ServiceWorker.deliverPushMessage', {
+    origin: base, registrationId: registration.registrationId,
+    data: JSON.stringify({ type: 'ring', id: 'abc', reason: 'your bio lab' }),
+  });
+  const shown = await waitFor(() => p.evaluate(async () => {
+    const [n] = await (await navigator.serviceWorker.ready).getNotifications();
+    return n && { title: n.title, body: n.body, actions: n.actions.map((a) => a.title) };
+  }), 'notification');
+  assert.deepEqual(shown, { title: 'Lyra is calling', body: 'About your bio lab', actions: ['Answer', 'Decline'] });
+  step('shows a ringing notification');
+
+  await p.getByRole('button', { name: 'Admin' }).click();
+  await p.getByRole('button', { name: 'Ring me' }).scrollIntoViewIfNeeded();
+  await shot(p, '19-admin-calls');
   await p.getByRole('button', { name: 'Clear chat' }).click();
   await p.getByRole('button', { name: /Tap again/ }).click();
   await p.getByRole('button', { name: 'Back to chat' }).click();
@@ -237,8 +350,9 @@ try {
   await p.getByRole('heading', { name: "Hey, I'm Lyra" }).waitFor();
   step('clears the chat and survives a reload');
 
-  // The 500 from the fake provider and the removed device's 401s are expected.
-  const unexpected = problems.filter((m) => !/401 \(Unauthorized\)|WebSocket/.test(m));
+  // The 500 from the fake provider, the removed device's 401s, and Chromium refusing
+  // push subscriptions in a test profile are expected.
+  const unexpected = problems.filter((m) => !/401 \(Unauthorized\)|WebSocket|Push API in incognito/.test(m));
   assert.deepEqual(unexpected, [], 'no console errors or policy violations');
   step('no console errors');
   console.log(`\nAll browser checks passed. Screenshots: ${shots}`);
