@@ -1,14 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0D0A1F</color>
-    <color name="sky_top">#46299F</color>
-    <color name="sky_middle">#1B1342</color>
-    <color name="sky_low">#2E1C6E</color>
-    <color name="text">#F7F5FF</color>
-    <color name="muted">#BDB5DC</color>
+    <color name="bg">#000000</color>
+    <color name="sky_top">#2A2A2E</color>
+    <color name="sky_middle">#0E0E10</color>
+    <color name="sky_low">#1C1C1F</color>
+    <color name="text">#F5F5F7</color>
+    <color name="muted">#B0B0B5</color>
     <color name="glass">#1AFFFFFF</color>
     <color name="glass_edge">#33FFFFFF</color>
-    <color name="accent">#7B4DFF</color>
+    <color name="accent">#FFFFFF</color>
+    <color name="on_accent">#000000</color>
+    <color name="mark_a">#FFFFFF</color>
+    <color name="mark_b">#C9C9CE</color>
+    <color name="mark_c">#7B7B82</color>
+    <color name="mark_glyph">#000000</color>
+    <color name="mark_glow">#33FFFFFF</color>
     <color name="star">#59FFFFFF</color>
     <color name="error">#FF8189</color>
     <color name="ripple">#40FFFFFF</color>
