@@ -6,6 +6,9 @@ deploys) until the owner says so.
 Baseline on `main` at 2.0.0 (commit 1f8252a): typecheck clean, 99 server tests
 pass, browser test (24 steps) passes, Android emulator test passes.
 
+Now on `mega` at 2.1.0: typecheck clean, 549 server tests pass, browser test (38 steps) passes,
+Android build and emulator test pass.
+
 ## What already exists (audit)
 
 | Area | Today | Gap against the brief |
@@ -98,8 +101,8 @@ Vault and context engine need no new service.
 ### Release
 - [x] README, changelog, environment variables, rollback steps (docs/DEPLOY.md)
 - [x] One version number everywhere: 2.1.0, set by scripts/set-version.mjs and enforced by server/test/version.test.ts
-- [ ] CI green on the branch (checks, Docker, Android emulator)
-- [ ] Final report
+- [x] CI green on the branch (checks, Docker, Android build and emulator run)
+- [x] Final report (in the pull request description / chat)
 
 ## Needs the owner, so it stays off or documented
 - Permission to add the `unpdf` npm package (pure JavaScript, no native code) so the Vault can read PDF text. Without it PDFs are saved and found by name and tag, and the app says so
