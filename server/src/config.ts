@@ -11,6 +11,8 @@ export interface Config {
   webDir: string;
   /** Optional. If unset, a key file is generated inside dataDir. */
   secretKey?: string;
+  /** The SECRET_KEY from before a change. Lets the old backup and saved keys be read, then locked with the new one. */
+  previousSecretKey?: string;
   trustProxy: boolean;
   publicUrl?: string;
   /** Optional. When set, data is also kept in Supabase and restored at startup. */
@@ -62,6 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dataDir: path.resolve(env.DATA_DIR ?? path.join(here, '../../data')),
     webDir: path.resolve(env.WEB_DIR ?? path.join(here, '../../web/dist')),
     secretKey: env.SECRET_KEY || undefined,
+    previousSecretKey: env.SECRET_KEY_PREVIOUS || undefined,
     // Northflank always puts its own load balancer in front.
     trustProxy: env.TRUST_PROXY === '1' || (env.TRUST_PROXY === undefined && env.NF_HOSTS !== undefined),
     // Render and Northflank tell a service its own address.

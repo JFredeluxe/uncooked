@@ -3,23 +3,56 @@
 // file up whenever it changes and brings it back down at boot.
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import type { BackupBox } from './crypto.ts';
 
 const BUCKET = 'uncooked';
-const SNAPSHOT = 'lyra.db.gz';
+/** Locked with SECRET_KEY before it leaves this machine. */
+const SEALED = 'lyra.db.enc';
+/** What Uncooked 2.0 wrote: gzip only, readable by anyone with the bucket. Still read, never written. */
+const LEGACY = 'lyra.db.gz';
+const HISTORY = 'history/';
+const KEEP_HISTORY = 7;
+const IMAGES_SEALED = 'images-enc/';
+const IMAGES_LEGACY = 'images/';
+const AAD_DB = 'lyra.db';
 const TIMEOUT_MS = 30_000;
+
+export type RestoredFrom = 'sealed' | 'history' | 'legacy' | 'none';
+
+/** Throws unless the file is a whole, healthy SQLite database. */
+export function checkDatabase(file: string): { tables: number } {
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+    const rows = db.prepare('PRAGMA integrity_check').all() as { integrity_check: string }[];
+    if (rows.length !== 1 || rows[0]!.integrity_check !== 'ok') {
+      throw new Error(rows.map((r) => r.integrity_check).slice(0, 3).join('; '));
+    }
+    const { n } = db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table'").get() as { n: number };
+    return { tables: n };
+  } catch (error) {
+    throw new Error(`The saved copy is damaged: ${(error as Error).message}`, { cause: error });
+  } finally {
+    db?.close();
+  }
+}
 
 export class Cloud {
   private readonly url: string;
   private readonly key: string;
+  private readonly box: BackupBox;
+  /** Where the database came from at startup. */
+  restoredFrom: RestoredFrom = 'none';
 
-  constructor(url: string, key: string) {
+  constructor(url: string, key: string, box: BackupBox) {
     if (key.startsWith('sb_publishable_')) {
       throw new Error('SUPABASE_SECRET_KEY holds the publishable key. Use the secret key (sb_secret_…).');
     }
     this.url = url;
     this.key = key;
+    this.box = box;
   }
 
   private async call(method: string, route: string, body?: Buffer | string, headers: Record<string, string> = {}) {
@@ -87,19 +120,162 @@ export class Cloud {
     if (!response.ok) await this.fail('delete files', response);
   }
 
+  /** Names under a folder, like "history/". */
+  async list(prefix: string): Promise<string[]> {
+    const response = await this.call(
+      'POST',
+      `object/list/${BUCKET}`,
+      JSON.stringify({ prefix: prefix.replace(/\/$/, ''), limit: 1000, offset: 0, sortBy: { column: 'name', order: 'asc' } }),
+      { 'content-type': 'application/json' },
+    );
+    if (!response.ok) return this.fail(`list ${prefix}`, response);
+    const rows = (await response.json()) as { name?: string; id?: string | null }[];
+    // Folders come back too, with no id. Only the top level cares about them.
+    return rows.filter((r) => r.name && (prefix === '' || r.id !== null)).map((r) => `${prefix}${r.name}`);
+  }
+
+  async putSealed(name: string, data: Buffer, aad: string): Promise<void> {
+    await this.upload(name, this.box.seal(data, aad));
+  }
+
+  /** null when there is no such file; throws SealError when it can't be unlocked. */
+  async getSealed(name: string, aad: string): Promise<Buffer | null> {
+    const raw = await this.download(name);
+    return raw ? this.box.open(raw, aad) : null;
+  }
+
+  async putImage(id: string, data: Buffer): Promise<void> {
+    await this.putSealed(`${IMAGES_SEALED}${id}`, data, `image:${id}`);
+  }
+
+  /** Sealed copy first; a photo saved by Uncooked 2.0 is still found, and locked on the way. */
+  async getImage(id: string): Promise<Buffer | null> {
+    const sealed = await this.getSealed(`${IMAGES_SEALED}${id}`, `image:${id}`);
+    if (sealed) return sealed;
+    const legacy = await this.download(`${IMAGES_LEGACY}${id}`);
+    if (legacy) await this.putImage(id, legacy).catch(() => {});
+    return legacy;
+  }
+
+  async removeImages(ids: string[]): Promise<void> {
+    await this.remove(ids.flatMap((id) => [`${IMAGES_SEALED}${id}`, `${IMAGES_LEGACY}${id}`]));
+  }
+
+  /** True while the unlocked copy from Uncooked 2.0 is still in the bucket. */
+  async hasLegacy(): Promise<boolean> {
+    const [top, images] = await Promise.all([this.list(''), this.list(IMAGES_LEGACY)]);
+    return top.includes(LEGACY) || images.length > 0;
+  }
+
+  /**
+   * Locks every photo and the old database copy, then deletes the unlocked originals.
+   * Stops before deleting anything if one of them can't be locked.
+   */
+  async retireLegacy(): Promise<{ images: number; database: boolean }> {
+    const names = await this.list(IMAGES_LEGACY);
+    for (const name of names) {
+      const id = name.slice(IMAGES_LEGACY.length);
+      const data = await this.download(name);
+      if (data) await this.putImage(id, data);
+    }
+    if (!(await this.download(SEALED))) {
+      throw new Error('There is no locked backup yet, so the old copy stays. Try again in a minute.');
+    }
+    const database = (await this.download(LEGACY)) !== null;
+    await this.remove([...names, LEGACY]);
+    return { images: names.length, database };
+  }
+
+  /** Reads the newest healthy copy into a scratch file, or throws. */
+  private async candidate(dataDir: string): Promise<{ file: string; from: RestoredFrom } | null> {
+    const scratch = path.join(dataDir, 'restoring.db');
+    const tryData = (data: Buffer): boolean => {
+      rmSync(scratch, { force: true });
+      writeFileSync(scratch, data, { mode: 0o600 });
+      try {
+        checkDatabase(scratch);
+        return true;
+      } catch {
+        rmSync(scratch, { force: true });
+        return false;
+      }
+    };
+
+    // Anything that goes wrong reaching Supabase throws out of here. Anything wrong
+    // with what came back (wrong key, cut short, changed) is a damaged copy.
+    const unpack = (raw: Buffer): Buffer => gunzipSync(this.box.open(raw, AAD_DB));
+    let firstProblem: Error | null = null;
+    const sealed = await this.download(SEALED);
+    if (sealed) {
+      try {
+        if (tryData(unpack(sealed))) return { file: scratch, from: 'sealed' };
+        firstProblem = new Error('The saved copy is damaged.');
+      } catch (error) {
+        firstProblem = error as Error;
+      }
+    }
+
+    if (firstProblem) {
+      // Damaged or changed on its way back: an older dated copy is better than none.
+      for (const name of (await this.list(HISTORY)).sort().reverse()) {
+        const raw = await this.download(name);
+        try {
+          if (raw && tryData(unpack(raw))) {
+            console.error(`Restored ${name} because the newest backup couldn't be used: ${firstProblem.message}`);
+            return { file: scratch, from: 'history' };
+          }
+        } catch {
+          // try the next one
+        }
+      }
+      throw firstProblem;
+    }
+
+    const legacy = await this.download(LEGACY);
+    if (!legacy) return null;
+    if (!tryData(gunzipSync(legacy))) throw new Error(`${LEGACY} is damaged, so nothing was restored.`);
+    return { file: scratch, from: 'legacy' };
+  }
+
   /**
    * Run before the database is opened. If the saved copy can't be read this
    * throws, so the server never starts empty and then overwrites it.
    */
   async restore(dataDir: string): Promise<void> {
     await this.ensureBucket();
-    const packed = await this.download(SNAPSHOT);
-    if (!packed) return;
-    const data = gunzipSync(packed);
+    const found = await this.candidate(dataDir);
+    if (!found) return;
     const file = path.join(dataDir, 'lyra.db');
     if (existsSync(file)) renameSync(file, `${file}.before-restore`);
     for (const suffix of ['-wal', '-shm']) rmSync(file + suffix, { force: true });
-    writeFileSync(file, data, { mode: 0o600 });
+    renameSync(found.file, file);
+    this.restoredFrom = found.from;
+  }
+
+  /** Dated copies, newest last, kept so one bad save can't be the only copy. */
+  async keepHistory(day: string, packed: Buffer): Promise<void> {
+    await this.putSealed(`${HISTORY}lyra-${day}.enc`, packed, AAD_DB);
+    const names = (await this.list(HISTORY)).sort();
+    await this.remove(names.slice(0, Math.max(0, names.length - KEEP_HISTORY)));
+  }
+
+  /** Downloads the saved copy, unlocks it and checks it, without touching the live database. */
+  async verify(dataDir: string): Promise<{ bytes: number; tables: number }> {
+    const sealed = await this.download(SEALED);
+    if (!sealed) throw new Error('There is no locked backup yet.');
+    const data = gunzipSync(this.box.open(sealed, AAD_DB));
+    const scratch = path.join(dataDir, 'verify.db');
+    rmSync(scratch, { force: true });
+    writeFileSync(scratch, data, { mode: 0o600 });
+    try {
+      return { bytes: sealed.length, tables: checkDatabase(scratch).tables };
+    } finally {
+      rmSync(scratch, { force: true });
+    }
+  }
+
+  async putDatabase(packed: Buffer): Promise<void> {
+    await this.putSealed(SEALED, packed, AAD_DB);
   }
 }
 
@@ -111,19 +287,32 @@ async function missing(response: Response): Promise<boolean> {
   return String(body?.statusCode) === '404' || body?.error === 'not_found';
 }
 
-/** Uploads a consistent copy of the database whenever it has changed. */
+export interface BackupStatus {
+  lastSavedAt: number | null;
+  lastError: string | null;
+  lastBytes: number | null;
+  lastVerified: { at: number; ok: boolean; message: string } | null;
+  restoredFrom: RestoredFrom;
+}
+
+/** Uploads a locked, consistent copy of the database whenever it has changed. */
 export class Backup {
   private readonly cloud: Cloud;
   private readonly db: DatabaseSync;
   private readonly scratch: string;
+  private readonly dataDir: string;
   private saved = -1;
   private queue: Promise<void> = Promise.resolve();
   private timer: NodeJS.Timeout | undefined;
+  private historyDay = '';
+  private status: BackupStatus;
 
   constructor(cloud: Cloud, db: DatabaseSync, dataDir: string) {
     this.cloud = cloud;
     this.db = db;
+    this.dataDir = dataDir;
     this.scratch = path.join(dataDir, 'snapshot.db');
+    this.status = { lastSavedAt: null, lastError: null, lastBytes: null, lastVerified: null, restoredFrom: cloud.restoredFrom };
   }
 
   start(everyMs: number): void {
@@ -137,6 +326,10 @@ export class Backup {
     clearInterval(this.timer);
   }
 
+  info(): BackupStatus {
+    return { ...this.status };
+  }
+
   /** One upload at a time, so an older copy can never land after a newer one. */
   flush(): Promise<void> {
     const run = this.queue.then(() => this.save());
@@ -144,14 +337,43 @@ export class Backup {
     return run;
   }
 
+  /** Pulls the saved copy back down and checks it opens. Proof the backup can be restored. */
+  async verify(): Promise<BackupStatus['lastVerified']> {
+    await this.flush().catch(() => {});
+    let result: NonNullable<BackupStatus['lastVerified']>;
+    try {
+      const { bytes, tables } = await this.cloud.verify(this.dataDir);
+      result = { at: Date.now(), ok: true, message: `Opened fine: ${tables} tables, ${Math.round(bytes / 1024)} KB.` };
+    } catch (error) {
+      result = { at: Date.now(), ok: false, message: (error as Error).message };
+    }
+    this.status.lastVerified = result;
+    return result;
+  }
+
   private async save(): Promise<void> {
     const { n } = this.db.prepare('SELECT total_changes() AS n').get() as { n: number };
     if (n === this.saved) return;
-    rmSync(this.scratch, { force: true });
-    this.db.prepare('VACUUM INTO ?').run(this.scratch);
-    const packed = gzipSync(readFileSync(this.scratch));
-    rmSync(this.scratch, { force: true });
-    await this.cloud.upload(SNAPSHOT, packed);
-    this.saved = n;
+    try {
+      rmSync(this.scratch, { force: true });
+      this.db.prepare('VACUUM INTO ?').run(this.scratch);
+      const packed = gzipSync(readFileSync(this.scratch));
+      rmSync(this.scratch, { force: true });
+      await this.cloud.putDatabase(packed);
+      this.saved = n;
+      this.status.lastSavedAt = Date.now();
+      this.status.lastBytes = packed.length;
+      this.status.lastError = null;
+      const day = new Date().toISOString().slice(0, 10);
+      if (day !== this.historyDay) {
+        await this.cloud.keepHistory(day, packed);
+        this.historyDay = day;
+      }
+    } catch (error) {
+      this.status.lastError = (error as Error).message;
+      throw error;
+    } finally {
+      rmSync(this.scratch, { force: true });
+    }
   }
 }

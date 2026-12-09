@@ -9,9 +9,10 @@ import path from 'node:path';
 import { z } from 'zod';
 import { CallCenter } from './calls.ts';
 import { ChatEngine } from './chat.ts';
+import { budget, DEFAULT_DAILY_REQUESTS } from './budget.ts';
 import { Backup, Cloud } from './cloud.ts';
 import type { Config } from './config.ts';
-import { Vault } from './crypto.ts';
+import { BackupBox, Vault } from './crypto.ts';
 import { Hub } from './hub.ts';
 import { Images, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, sniffImage } from './images.ts';
 import { Models } from './models.ts';
@@ -67,10 +68,18 @@ const Bodies = {
   model: z.object({ key: z.string().min(3).max(200) }),
   customModel: z.object({ route, id: z.string().trim().regex(/^[\w./:~-]{2,120}$/, 'That does not look like a model ID.') }),
   key: z.object({ key: z.string().trim().min(8).max(400).regex(/^\S+$/, 'Keys have no spaces.') }),
-  settings: z.object({ spendCap: z.number().min(0).max(100_000).nullable() }),
+  settings: z.object({
+    spendCap: z.number().min(0).max(100_000).nullable(),
+    /** A second safety net: most requests Uncooked may make to a model or voice service in a day. */
+    dailyRequestLimit: z.number().int().min(20).max(100_000).optional(),
+  }),
+  confirm: z.object({ confirm: z.boolean().default(false) }),
+  usageQuery: z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() }),
   task: z.object({
     title: z.string().trim().min(1).max(200), note: z.string().max(1000).optional(), due: due.optional(),
     repeat: repeat.optional(), timeZone,
+    /** Lets a retried request (a flaky connection, a second tap) be recognised and not saved twice. */
+    clientId: z.string().trim().min(8).max(64).optional(),
   }),
   taskPatch: z.object({
     title: z.string().trim().min(1).max(200).optional(),
@@ -91,6 +100,12 @@ const Bodies = {
     timeZone,
   }),
 };
+
+function query<T extends z.ZodType>(schema: T, request: FastifyRequest): z.infer<T> {
+  const parsed = schema.safeParse(request.query);
+  if (!parsed.success) throw new HttpError(400, parsed.error.issues[0]?.message ?? 'Bad request');
+  return parsed.data;
+}
 
 function body<T extends z.ZodType>(schema: T, request: FastifyRequest): z.infer<T> {
   const parsed = schema.safeParse(request.body);
@@ -132,13 +147,16 @@ function setSession(request: FastifyRequest, reply: FastifyReply, token: string)
 
 export async function buildApp(config: Config, overrides: { sendPush?: Send; ringMs?: number } = {}) {
   mkdirSync(config.dataDir, { recursive: true });
-  const cloud = config.supabase ? new Cloud(config.supabase.url, config.supabase.key) : null;
-  if (cloud && !config.secretKey) {
+  if (config.supabase && !config.secretKey) {
     // A key kept on disk would vanish with the disk, taking the saved API keys with it.
-    throw new Error('Add SECRET_KEY: any long random text you make up. It locks your saved API keys.');
+    throw new Error('Add SECRET_KEY: any long random text you make up. It locks your saved API keys and your backups.');
   }
+  const cloud =
+    config.supabase && config.secretKey
+      ? new Cloud(config.supabase.url, config.supabase.key, new BackupBox(config.secretKey, config.previousSecretKey))
+      : null;
   await cloud?.restore(config.dataDir);
-  const store = new Store(config.dataDir, new Vault(config.dataDir, config.secretKey));
+  const store = new Store(config.dataDir, new Vault(config.dataDir, config.secretKey, config.previousSecretKey));
   store.recoverInterrupted();
   const hub = new Hub();
   const models = new Models(config, store);
@@ -197,7 +215,18 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     },
   });
   await app.register(cookie);
-  await app.register(rateLimit, { global: false });
+  // Every signed-in device gets the same generous allowance, and the costly routes
+  // below get a tighter one. Runs after sign-in, so it counts by device and not by address.
+  await app.register(rateLimit, {
+    global: true,
+    hook: 'preHandler',
+    max: 300,
+    timeWindow: '1 minute',
+    keyGenerator: (request) => request.device?.id ?? request.ip,
+    allowList: (request) => !request.url.startsWith('/api/'),
+    errorResponseBuilder: (_request, context) =>
+      Object.assign(new Error(`Easy there, that's a lot of requests. Try again in ${context.after}.`), { statusCode: 429 }),
+  });
   await app.register(websocket, { options: { maxPayload: 4096 } });
 
   app.addContentTypeParser(
@@ -240,7 +269,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     calls.touch(); // new dates mean new reminder times
   };
   const announceMemories = () => hub.broadcast({ type: 'memories', memories: store.listMemories() });
-  const spend = () => ({ spent: store.spent(), cap: store.getSetting<number | null>('spendCap', null) });
+  const spend = () => budget(store);
 
   const logo = (name: Route): string | null => {
     for (const ext of ['svg', 'png']) {
@@ -263,8 +292,15 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
 
   app.post('/api/pair', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (request, reply) => {
     const { code, name } = body(Bodies.pair, request);
+    const wait = store.pairLockedFor();
+    if (wait > 0) {
+      throw new HttpError(429, `Too many wrong codes. Pairing is paused for ${Math.ceil(wait / 60_000)} min. Your codes are still good after that.`);
+    }
     const result = store.pair(code, name);
-    if (!result) throw new HttpError(403, 'That code is wrong or expired.');
+    if (!result) {
+      store.noteFailedPair();
+      throw new HttpError(403, 'That code is wrong or expired.');
+    }
     setSession(request, reply, result.token);
     hub.broadcast({ type: 'devices' });
     return reply.status(201).send({ device: result.device });
@@ -314,7 +350,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
 
   // --- chat ---
 
-  app.post('/api/messages', async (request, reply) => {
+  app.post('/api/messages', { config: { rateLimit: { max: 40, timeWindow: '1 minute' } } }, async (request, reply) => {
     const input = body(Bodies.message, request);
     const text = input.text.trim();
     if (!text && input.images.length === 0) throw new HttpError(400, 'Nothing to send.');
@@ -359,7 +395,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     return { ok: true };
   });
 
-  app.post('/api/images', { bodyLimit: MAX_IMAGE_BYTES }, async (request, reply) => {
+  app.post('/api/images', { bodyLimit: MAX_IMAGE_BYTES, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request, reply) => {
     const data = request.body;
     if (!Buffer.isBuffer(data)) throw new HttpError(415, 'Send a JPEG, PNG, WebP or GIF.');
     const mime = sniffImage(data);
@@ -375,7 +411,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
 
   // --- calls ---
 
-  app.post('/api/voice/hear', { bodyLimit: MAX_AUDIO_BYTES }, async (request) => {
+  app.post('/api/voice/hear', { bodyLimit: MAX_AUDIO_BYTES, config: { rateLimit: { max: 90, timeWindow: '1 minute' } } }, async (request) => {
     const data = request.body;
     const seconds = Buffer.isBuffer(data) ? wavSeconds(data) : null;
     if (!Buffer.isBuffer(data) || seconds === null) throw new HttpError(415, 'Send a WAV recording.');
@@ -384,7 +420,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     return { text };
   });
 
-  app.post('/api/voice/say', async (request, reply) => {
+  app.post('/api/voice/say', { config: { rateLimit: { max: 90, timeWindow: '1 minute' } } }, async (request, reply) => {
     const audio = await voice.say(body(Bodies.speak, request).text);
     hub.broadcast({ type: 'spend', ...spend() });
     return reply.type('audio/mpeg').send(audio);
@@ -490,7 +526,38 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     return { ok: true };
   });
 
-  // --- backup ---
+  // --- backup and usage ---
+
+  app.get('/api/backup', async () => ({
+    enabled: backup !== null,
+    ...(backup?.info() ?? {}),
+    // Photos and the database copy from Uncooked 2.0 were not locked. Say so until they are gone.
+    legacy: cloud ? await cloud.hasLegacy().catch(() => null) : false,
+  }));
+
+  app.post('/api/backup/verify', { config: { rateLimit: { max: 4, timeWindow: '1 minute' } } }, async () => {
+    if (!backup) throw new HttpError(400, 'Backups to Supabase are not set up on this server.');
+    return { verified: await backup.verify() };
+  });
+
+  app.post('/api/backup/legacy/retire', { config: { rateLimit: { max: 2, timeWindow: '1 minute' } } }, async (request) => {
+    if (!cloud || !backup) throw new HttpError(400, 'Backups to Supabase are not set up on this server.');
+    if (!body(Bodies.confirm, request).confirm) throw new HttpError(400, 'Confirm to delete the old unlocked copy.');
+    await backup.flush();
+    const checked = await backup.verify();
+    if (!checked?.ok) throw new HttpError(409, `The locked backup did not check out, so the old copy stays. ${checked?.message ?? ''}`);
+    return { retired: await cloud.retireLegacy() };
+  });
+
+  app.get('/api/usage', async (request) => {
+    const { month } = query(Bodies.usageQuery, request);
+    return {
+      usage: store.usageSummary(month),
+      budget: budget(store),
+      dailyRequestLimit: store.getSetting('dailyRequestLimit', DEFAULT_DAILY_REQUESTS),
+      requestsToday: store.requestsSince(Date.now() - 24 * 3_600_000),
+    };
+  });
 
   // Everything except keys and sign-ins.
   app.get('/api/export', async (_request, reply) =>
@@ -571,8 +638,9 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   });
 
   app.put('/api/settings', async (request) => {
-    const { spendCap } = body(Bodies.settings, request);
+    const { spendCap, dailyRequestLimit } = body(Bodies.settings, request);
     store.setSetting('spendCap', spendCap);
+    if (dailyRequestLimit !== undefined) store.setSetting('dailyRequestLimit', dailyRequestLimit);
     hub.broadcast({ type: 'spend', ...spend() });
     return spend();
   });
@@ -582,9 +650,9 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
   app.post('/api/tasks', async (request, reply) => {
     const { timeZone: zone, ...input } = body(Bodies.task, request);
     useTimeZone(zone);
-    const task = store.addTask(input);
-    announceTasks();
-    return reply.status(201).send({ task });
+    const { task, fresh } = store.addTaskOnce({ ...input, source: 'user' });
+    if (fresh) announceTasks();
+    return reply.status(fresh ? 201 : 200).send({ task });
   });
 
   app.patch<{ Params: { id: string } }>('/api/tasks/:id', async (request) => {
@@ -637,5 +705,5 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     store.close();
   });
 
-  return { app, store, engine, models, calls, reminders };
+  return { app, store, engine, models, calls, reminders, backup, cloud };
 }

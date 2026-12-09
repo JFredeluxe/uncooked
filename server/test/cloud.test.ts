@@ -1,11 +1,14 @@
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
+import { Vault } from '../src/crypto.ts';
+import { Store } from '../src/store.ts';
 import { problemServer } from '../src/problem.ts';
 
 // A stand-in for the few Supabase Storage routes the server uses.
@@ -53,6 +56,17 @@ beforeEach(async () => {
         for (const name of JSON.parse(body.toString()).prefixes) files.delete(name);
         return reply(200);
       }
+      if (route === 'object/list/uncooked' && request.method === 'POST') {
+        const prefix = JSON.parse(body.toString()).prefix as string;
+        const seen = new Map<string, boolean>();
+        for (const key of files.keys()) {
+          const rest = prefix === '' ? key : key.startsWith(`${prefix}/`) ? key.slice(prefix.length + 1) : null;
+          if (rest === null) continue;
+          const slash = rest.indexOf('/');
+          seen.set(slash === -1 ? rest : rest.slice(0, slash), slash !== -1);
+        }
+        return reply(200, JSON.stringify([...seen].map(([name, folder]) => ({ name, id: folder ? null : 'x' }))));
+      }
       const name = route.replace('object/uncooked/', '');
       if (request.method === 'POST') {
         if (files.has(name) && request.headers['x-upsert'] !== 'true') return reply(409);
@@ -73,6 +87,13 @@ afterEach(async () => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
+/** Signs a device in and returns its cookie. */
+const pairedCookie = async (app: Awaited<ReturnType<typeof boot>>, name = 'tester'): Promise<string> => {
+  const { code } = app.store.createPairCode(60_000);
+  const paired = await app.app.inject({ method: 'POST', url: '/api/pair', payload: { code, name } });
+  return `${paired.cookies[0]!.name}=${paired.cookies[0]!.value}`;
+};
+
 /** A brand new empty disk every time, like a free cloud host after a restart. */
 const boot = async (env: Record<string, string> = {}) => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'uncooked-cloud-'));
@@ -82,11 +103,22 @@ const boot = async (env: Record<string, string> = {}) => {
   return { ...built, dataDir };
 };
 
+const packedCopyOf = (dir: string, setup: (store: Store) => void): Buffer => {
+  const store = new Store(dir, new Vault(dir, 'stays-the-same'));
+  setup(store);
+  const out = path.join(dir, 'copy.db');
+  store.db.prepare('VACUUM INTO ?').run(out);
+  store.db.close();
+  return gzipSync(readFileSync(out));
+};
+
 describe('keeping data in Supabase', () => {
   it('makes a private bucket and brings everything back on an empty disk', async () => {
     const first = await boot();
     expect(bucket).toEqual({ public: false });
-    expect(files.has('lyra.db.gz')).toBe(true);
+    expect(files.has('lyra.db.enc')).toBe(true);
+    // 2.0 wrote an unlocked copy. This version must never write one.
+    expect(files.has('lyra.db.gz')).toBe(false);
 
     const { code } = first.store.createPairCode(60_000);
     const paired = await first.app.inject({ method: 'POST', url: '/api/pair', payload: { code, name: 'phone' } });
@@ -95,7 +127,8 @@ describe('keeping data in Supabase', () => {
       method: 'POST', url: '/api/images', payload: PNG, headers: { cookie, 'content-type': 'image/png' },
     });
     const id = uploaded.json().id as string;
-    expect(files.has(`images/${id}`)).toBe(true);
+    expect(files.has(`images-enc/${id}`)).toBe(true);
+    expect(files.has(`images/${id}`)).toBe(false);
     await first.app.close(); // the last backup happens here
 
     const second = await boot();
@@ -105,32 +138,47 @@ describe('keeping data in Supabase', () => {
     expect(image.statusCode).toBe(200);
     expect(image.rawPayload.equals(PNG)).toBe(true);
     expect(existsSync(path.join(second.dataDir, 'snapshot.db'))).toBe(false);
+    expect(existsSync(path.join(second.dataDir, 'restoring.db'))).toBe(false);
     await second.app.close();
+  });
+
+  it('locks what it uploads: nothing readable leaves the machine', async () => {
+    const first = await boot();
+    const cookie = await pairedCookie(first, 'a-very-recognisable-phone-name');
+    await first.app.inject({ method: 'POST', url: '/api/images', payload: PNG, headers: { cookie, 'content-type': 'image/png' } });
+    await first.app.close();
+    expect(files.size).toBeGreaterThan(2);
+    for (const [name, data] of files) {
+      expect(data.subarray(0, 4).toString(), name).toBe('UCB1');
+      expect(data.includes(Buffer.from('a-very-recognisable-phone-name')), name).toBe(false);
+      expect(data.includes(Buffer.from('SQLite format')), name).toBe(false);
+      expect(data.includes(Buffer.from('PNG')), name).toBe(false);
+    }
   });
 
   it('works with an old service_role key too', async () => {
     const app = await boot({ SUPABASE_SECRET_KEY: OLD_KEY });
-    expect(files.has('lyra.db.gz')).toBe(true);
+    expect(files.has('lyra.db.enc')).toBe(true);
     await app.app.close();
   });
 
   it('backs up changes while running, without waiting for shutdown', async () => {
     const config = { SUPABASE_URL: url };
     const app = await boot(config);
-    const before = files.get('lyra.db.gz')!;
+    const before = files.get('lyra.db.enc')!;
     app.store.createPairCode(60_000);
     await new Promise((resolve) => setTimeout(resolve, 5600));
-    expect(files.get('lyra.db.gz')!.equals(before)).toBe(false);
+    expect(files.get('lyra.db.enc')!.equals(before)).toBe(false);
     await app.app.close();
   }, 15_000);
 
   it('refuses to start, and leaves the saved copy alone, when it cannot be read', async () => {
     const first = await boot();
     await first.app.close();
-    const saved = files.get('lyra.db.gz')!;
+    const saved = files.get('lyra.db.enc')!;
     broken = true;
-    await expect(boot()).rejects.toThrow('Supabase would not send lyra.db.gz');
-    expect(files.get('lyra.db.gz')).toBe(saved);
+    await expect(boot()).rejects.toThrow('Supabase would not send lyra.db.enc');
+    expect(files.get('lyra.db.enc')).toBe(saved);
   });
 
   it('refuses a public bucket, the wrong key, or a missing SECRET_KEY', async () => {
@@ -142,15 +190,117 @@ describe('keeping data in Supabase', () => {
     expect(() => loadConfig({ SUPABASE_URL: url })).toThrow('both');
     expect(files.size).toBe(0);
   });
+});
 
-  it('asks for an API key again if SECRET_KEY changed, instead of breaking', async () => {
+describe('a changed SECRET_KEY', () => {
+  it('refuses to start, and says why, instead of starting empty and overwriting the backup', async () => {
     const first = await boot();
     first.store.setKey('mistral', 'abcd1234');
     await first.app.close();
-    const second = await boot({ SECRET_KEY: 'a-different-one' });
-    expect(second.store.getKey('mistral')).toBeNull();
-    expect(second.store.keyStatus().mistral).toBeNull();
+    const saved = files.get('lyra.db.enc')!;
+    await expect(boot({ SECRET_KEY: 'a-different-one' })).rejects.toThrow(/SECRET_KEY is different|can't be unlocked/);
+    expect(files.get('lyra.db.enc')).toBe(saved);
+  });
+
+  it('keeps everything when the old one is given as SECRET_KEY_PREVIOUS, and locks it all with the new one', async () => {
+    const first = await boot();
+    first.store.setKey('mistral', 'abcd1234');
+    await first.app.close();
+
+    const second = await boot({ SECRET_KEY: 'a-different-one', SECRET_KEY_PREVIOUS: 'stays-the-same' });
+    expect(second.store.getKey('mistral')).toBe('abcd1234');
+    second.store.createPairCode(60_000); // a change, so the copy is saved again
     await second.app.close();
+
+    // Now the previous key is no longer needed.
+    const third = await boot({ SECRET_KEY: 'a-different-one' });
+    expect(third.store.getKey('mistral')).toBe('abcd1234');
+    await third.app.close();
+    await expect(boot({ SECRET_KEY: 'stays-the-same' })).rejects.toThrow('SECRET_KEY');
+  });
+});
+
+describe('damaged and old backups', () => {
+  it('falls back to yesterday\'s copy when the newest one was cut short, and says so', async () => {
+    const first = await boot();
+    first.store.createPairCode(60_000);
+    await first.app.close();
+    expect([...files.keys()].some((name) => name.startsWith('history/lyra-'))).toBe(true);
+    const newest = files.get('lyra.db.enc')!;
+    files.set('lyra.db.enc', newest.subarray(0, newest.length - 20)); // cut short
+    const second = await boot();
+    expect(second.backup?.info().restoredFrom).toBe('history');
+    await second.app.close();
+  });
+
+  it('refuses a copy that was changed and has no older one to use', async () => {
+    const first = await boot();
+    await first.app.close();
+    for (const name of [...files.keys()]) if (name.startsWith('history/')) files.delete(name);
+    const saved = Buffer.from(files.get('lyra.db.enc')!);
+    saved[saved.length - 1] = ~saved[saved.length - 1]! & 0xff;
+    files.set('lyra.db.enc', saved);
+    await expect(boot()).rejects.toThrow();
+    expect(files.get('lyra.db.enc')!.equals(saved)).toBe(true); // not overwritten
+  });
+
+  it('reads the unlocked copy Uncooked 2.0 left, locks a new one, and can delete the old one once it checks out', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'uncooked-old-'));
+    dirs.push(dir);
+    files.set('lyra.db.gz', packedCopyOf(dir, (store) => store.pair(store.createPairCode(60_000).code, 'old phone')));
+    files.set('images/oldimage', PNG);
+    const old = Buffer.from(files.get('lyra.db.gz')!);
+
+    const app = await boot();
+    expect(app.store.listDevices().map((d) => d.name)).toEqual(['old phone']);
+    expect(app.backup?.info().restoredFrom).toBe('legacy');
+    expect(files.get('lyra.db.gz')!.equals(old)).toBe(true); // rollback to 2.0 still works
+    expect(files.has('lyra.db.enc')).toBe(true);
+
+    const cookie = `${(await pairedCookie(app))}`;
+    const before = await app.app.inject({ url: '/api/backup', headers: { cookie } });
+    expect(before.json().legacy).toBe(true);
+    const refused = await app.app.inject({ method: 'POST', url: '/api/backup/legacy/retire', payload: {}, headers: { cookie } });
+    expect(refused.statusCode).toBe(400);
+    expect(files.has('lyra.db.gz')).toBe(true);
+
+    const retired = await app.app.inject({ method: 'POST', url: '/api/backup/legacy/retire', payload: { confirm: true }, headers: { cookie } });
+    expect(retired.statusCode).toBe(200);
+    expect(retired.json().retired).toEqual({ images: 1, database: true });
+    expect(files.has('lyra.db.gz')).toBe(false);
+    expect(files.has('images/oldimage')).toBe(false);
+    expect(files.has('images-enc/oldimage')).toBe(true);
+    expect((await app.app.inject({ url: '/api/backup', headers: { cookie } })).json().legacy).toBe(false);
+    await app.app.close();
+  });
+
+  it('proves the backup can be restored without touching the live database', async () => {
+    const app = await boot();
+    const cookie = await pairedCookie(app);
+    const checked = await app.app.inject({ method: 'POST', url: '/api/backup/verify', headers: { cookie } });
+    expect(checked.statusCode).toBe(200);
+    expect(checked.json().verified).toMatchObject({ ok: true });
+    expect((await app.app.inject({ url: '/api/backup', headers: { cookie } })).json()).toMatchObject({
+      enabled: true, lastError: null, lastVerified: { ok: true },
+    });
+    // A broken copy is reported, not hidden.
+    files.set('lyra.db.enc', Buffer.from('not a backup at all, just some bytes'));
+    const bad = await app.app.inject({ method: 'POST', url: '/api/backup/verify', headers: { cookie } });
+    expect(bad.json().verified.ok).toBe(false);
+    await app.app.close();
+  });
+
+  it('keeps only the last seven dated copies', async () => {
+    const app = await boot();
+    for (let day = 1; day <= 10; day++) {
+      await app.cloud!.keepHistory(`2020-01-${String(day).padStart(2, '0')}`, Buffer.from('x'));
+    }
+    const names = [...files.keys()].filter((n) => n.startsWith('history/')).sort();
+    // Today's copy from startup is the newest, so it stays, with the six newest before it.
+    expect(names).toHaveLength(7);
+    expect(names[0]).toBe('history/lyra-2020-01-05.enc');
+    expect(names.at(-1)).toMatch(/^history\/lyra-20(2[1-9]|[3-9]\d)-/);
+    await app.app.close();
   });
 });
 
