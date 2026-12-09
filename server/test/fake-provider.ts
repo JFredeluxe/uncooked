@@ -134,6 +134,14 @@ export async function startFakeProvider(
       return done();
     };
     if (body.tools && last.role !== 'tool') {
+      // "delete my <task title>": ask to delete the task the system prompt lists with that title.
+      const wanted = /delete my (.+)/i.exec(text)?.[1]?.trim().toLowerCase();
+      if (wanted) {
+        const lines = textOf(body.messages[0]?.content).split('\n');
+        const line = lines.find((l) => /^- \[[\w-]+\] /.test(l) && l.toLowerCase().includes(wanted));
+        const id = line && /^- \[([\w-]+)\]/.exec(line)?.[1];
+        if (id) return tool('propose_plan', { title: `Delete ${wanted}`, reason: 'you asked me to', steps: [{ tool: 'delete_task', args: { id } }] });
+      }
       const fact = /remember that (.+)/i.exec(text)?.[1];
       if (fact) return tool('remember', { fact });
       if (/lock me in/i.test(text)) return tool('lock_in', { minutes: 25, label: 'bio notes' });
@@ -161,7 +169,7 @@ export async function startFakeProvider(
 
     const answer =
       options.reply?.(text) ??
-      (last.role === 'tool' ? 'done, added it to your list' : photos ? `i can see ${photos} photo(s)` : `you said: ${text}`);
+      (last.role === 'tool' ? (String(last.content).includes('waiting_for_approval') ? "ok, tap approve and i'll take care of it" : 'done, added it to your list') : photos ? `i can see ${photos} photo(s)` : `you said: ${text}`);
     const slow = text.includes('slow');
     for (const word of answer.split(/(?<= )/)) {
       if (response.destroyed) return;

@@ -71,7 +71,7 @@ Vault and context engine need no new service.
 ### Phase 2: intelligence
 - [x] Memory 2.0: kinds, categories, timestamps, provenance, expiry, conflicts, edit, search, auto-memory control (on / ask first / off)
 - [x] Context engine with a size budget (only relevant tasks and notes are sent, and Lyra is told how many were left out)
-- [ ] Action proposals: plan, approve, run, verify, undo, cancel
+- [x] Action proposals: plan, approve, run, verify, undo, cancel (deleting needs a yes; every step is checked after it runs; a failed step puts back what it did; restart mid-plan is reported honestly)
 - [ ] Model router (manual stays default), availability tracking, cap-aware
 
 ### Phase 3: spaces, dashboard, automations

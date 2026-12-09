@@ -11,6 +11,7 @@ import { CallCenter } from './calls.ts';
 import { ChatEngine } from './chat.ts';
 import { budget, DEFAULT_DAILY_REQUESTS } from './budget.ts';
 import { MEMORY_KINDS } from './memory.ts';
+import { PlanError, Proposals } from './proposals.ts';
 import { Backup, Cloud } from './cloud.ts';
 import type { Config } from './config.ts';
 import { BackupBox, Vault } from './crypto.ts';
@@ -198,6 +199,17 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     calls.touch();
   };
   engine.onTasksChanged = () => calls.touch();
+  // Plans Lyra makes. What they change is announced like any other change to the list.
+  const proposals = new Proposals(
+    store,
+    (proposal) => hub.broadcast({ type: 'proposal', proposal }),
+    () => {
+      hub.broadcast({ type: 'tasks', tasks: store.listTasks() });
+      calls.touch();
+    },
+  );
+  proposals.recover();
+  engine.proposals = proposals;
 
   /** Every request that cares says which zone the user is in right now. */
   const useTimeZone = (zone: string | undefined) => {
@@ -362,6 +374,7 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     pushKey: push.publicKey,
     memories: store.listMemories(),
     pendingMemories: store.memories.pendingList(),
+    proposals: proposals.list(20),
     autoMemory: store.getSetting('autoMemory', 'on'),
     routines: store.routines(),
   }));
@@ -581,6 +594,23 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     return { ok: true };
   });
 
+  // --- plans that wait for a yes ---
+
+  const answer = (id: string, act: (id: string) => unknown) => {
+    try {
+      return { proposal: act(id) };
+    } catch (error) {
+      if (error instanceof PlanError) throw new HttpError(409, error.message);
+      throw error;
+    }
+  };
+
+  app.get('/api/proposals', async () => ({ proposals: proposals.list(50) }));
+  app.post<{ Params: { id: string } }>('/api/proposals/:id/approve', async (request) => answer(request.params.id, (id) => proposals.approve(id)));
+  app.post<{ Params: { id: string } }>('/api/proposals/:id/decline', async (request) => answer(request.params.id, (id) => proposals.decline(id)));
+  app.post<{ Params: { id: string } }>('/api/proposals/:id/cancel', async (request) => answer(request.params.id, (id) => proposals.cancel(id)));
+  app.post<{ Params: { id: string } }>('/api/proposals/:id/undo', async (request) => answer(request.params.id, (id) => proposals.undo(id)));
+
   // --- backup and usage ---
 
   app.get('/api/backup', async () => ({
@@ -755,11 +785,12 @@ export async function buildApp(config: Config, overrides: { sendPush?: Send; rin
     hub.closeAll();
   });
   app.addHook('onClose', async () => {
+    await proposals.settled();
     await engine.idle();
     backup?.stop();
     await backup?.flush().catch((error: Error) => console.error(`Last backup failed: ${error.message}`));
     store.close();
   });
 
-  return { app, store, engine, models, calls, reminders, backup, cloud };
+  return { app, store, engine, models, calls, reminders, backup, cloud, proposals };
 }

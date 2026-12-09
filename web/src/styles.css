@@ -676,3 +676,27 @@ dialog.viewer::backdrop { background: rgb(8 5 22 / 0.86); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, 100%);
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--bubble);
+}
+.plan.faded { opacity: 0.6; }
+.plan-head { display: flex; align-items: center; gap: 11px; }
+.plan-reason { margin: 0; }
+.plan-steps { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.plan-steps li { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; }
+.plan-step-label { overflow-wrap: anywhere; }
+.plan-step-state { flex: none; }
+.plan-steps li[data-status='failed'] .plan-step-state, .plan-error { color: var(--danger); }
+.plan-steps li[data-status='undone'], .plan-steps li[data-status='skipped'] { opacity: 0.6; }
+.plan-error { margin: 0; }
+.plan-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.plan-actions:empty { display: none; }
+.mini-button.primary { background: var(--accent); color: #fff; }

@@ -30,7 +30,7 @@ export interface Action {
   type:
     | 'task_added' | 'task_updated' | 'task_done'
     | 'call_scheduled' | 'focus_started' | 'daily_set'
-    | 'remembered' | 'memory_pending' | 'forgot';
+    | 'remembered' | 'memory_pending' | 'forgot' | 'plan';
   /** The task, call or memory this is about. */
   taskId: string;
   title: string;
@@ -145,4 +145,36 @@ export interface UsageSummary {
   byModel: { model: string; route: string; requests: number; inputTokens: number; outputTokens: number; usd: number }[];
   byKind: { kind: string; requests: number; usd: number }[];
   byDay: { day: string; requests: number; usd: number }[];
+}
+
+// --- plans that wait for a yes ---
+
+export type StepTool = 'add_task' | 'update_task' | 'complete_task' | 'delete_task' | 'forget_memory';
+export type StepStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped' | 'undone';
+export type ProposalStatus = 'proposed' | 'running' | 'done' | 'failed' | 'cancelled' | 'declined' | 'undone' | 'expired';
+
+export interface PublicStep {
+  tool: StepTool;
+  args: Record<string, unknown>;
+  /** Plain words for the card: what this step does. */
+  label: string;
+  status: StepStatus;
+  detail?: string;
+  error?: string;
+}
+
+export interface Proposal {
+  id: string;
+  title: string;
+  reason: string;
+  steps: PublicStep[];
+  needsApproval: boolean;
+  status: ProposalStatus;
+  source: 'lyra' | 'automation' | 'user';
+  messageId: string | null;
+  error: string | null;
+  createdAt: number;
+  decidedAt: number | null;
+  finishedAt: number | null;
+  expiresAt: number;
 }

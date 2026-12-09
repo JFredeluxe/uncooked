@@ -1,8 +1,8 @@
 // The server is the source of truth for these shapes. Types only, no runtime import.
 export type {
-  Action, Call, Device, GroupName, Memory, Message, Model, ModelGroup, Repeat, Route, Routines, Task,
+  Action, Call, Device, GroupName, Memory, Message, Model, ModelGroup, Proposal, Repeat, Route, Routines, Task,
 } from '../../server/src/types.ts';
-import type { Call, Device, Memory, Message, ModelGroup, Route, Routines, Task } from '../../server/src/types.ts';
+import type { Call, Device, Memory, Message, ModelGroup, Proposal, Route, Routines, Task } from '../../server/src/types.ts';
 
 export type Keys = Record<Route, { last4: string } | null>;
 export type Logos = Record<Route, string | null>;
@@ -32,6 +32,8 @@ export interface Snapshot {
   /** Notes Lyra wants to keep, waiting for a yes. */
   pendingMemories: Memory[];
   autoMemory: 'on' | 'ask' | 'off';
+  /** Plans Lyra made, newest first: waiting for a yes, running, or finished. */
+  proposals: Proposal[];
   routines: Routines;
 }
 
@@ -55,6 +57,7 @@ export type ServerEvent =
   | { type: 'call'; call: Call; upcoming: Call[] }
   | { type: 'calls'; upcoming: Call[] }
   | { type: 'memories'; memories: Memory[]; pending?: Memory[] }
+  | { type: 'proposal'; proposal: Proposal }
   | { type: 'routines'; routines: Routines };
 
 export interface Photo {

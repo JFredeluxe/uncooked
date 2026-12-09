@@ -205,6 +205,7 @@ function Home({ lyra }: { lyra: Lyra }) {
         tasks={lyra.tasks} messages={lyra.messages} focus={focus} hasKey={hasKey} typing={lyra.busy} asks={asks}
         onLockIn={lockIn} onShowFocus={() => setShowFocus(true)} onCall={callLyra} onChat={openChat}
         onList={() => goTo('list')} onKeys={() => openYou('setup')}
+        waiting={lyra.proposals.filter((p) => p.status === 'proposed').length}
       />
     );
 

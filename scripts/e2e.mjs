@@ -156,6 +156,19 @@ try {
   await p.getByText('done, added it to your list').waitFor();
   step('chats and adds a task');
 
+  await say('please delete my email Prof. Lee');
+  await p.getByText('Waiting for your OK').waitFor();
+  await p.getByText("ok, tap approve and i'll take care of it").waitFor();
+  await shot(p, '04b-plan-waiting');
+  // Asking is not doing: the task is still on the list.
+  assert.equal((await (await fetch(`${base}/api/health`)).json()).ok, true);
+  await p.locator('.plan').getByRole('button', { name: 'Approve' }).click();
+  await p.getByText('Done and checked').waitFor();
+  await shot(p, '04c-plan-done');
+  await p.locator('.plan').getByRole('button', { name: 'Undo' }).click();
+  await p.locator('.plan').getByText('Put back', { exact: true }).first().waitFor();
+  step('asks first, deletes after a yes, and undoes');
+
   // A real image, made in the page, run through the same resize path as a camera photo.
   const png = await p.evaluate(() => {
     const c = document.createElement('canvas');

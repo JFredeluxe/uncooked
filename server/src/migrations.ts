@@ -138,6 +138,30 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 4,
+    name: 'plans that wait for approval, with an undo log',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS proposals (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          reason TEXT NOT NULL DEFAULT '',
+          steps TEXT NOT NULL,
+          needs_approval INTEGER NOT NULL,
+          status TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT 'lyra',
+          message_id TEXT,
+          error TEXT,
+          created_at INTEGER NOT NULL,
+          decided_at INTEGER,
+          finished_at INTEGER,
+          expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS proposals_status ON proposals(status, created_at);
+      `);
+    },
+  },
 ];
 
 export const LATEST_VERSION = MIGRATIONS.at(-1)!.version;

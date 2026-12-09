@@ -69,10 +69,12 @@ interface Props {
   onChat: () => void;
   onList: () => void;
   onKeys: () => void;
+  /** How many plans from Lyra are waiting for a yes. */
+  waiting?: number;
 }
 
 export function Today({
-  tasks, messages, focus, hasKey, typing, asks, onLockIn, onShowFocus, onCall, onChat, onList, onKeys,
+  tasks, messages, focus, hasKey, typing, asks, onLockIn, onShowFocus, onCall, onChat, onList, onKeys, waiting = 0,
 }: Props) {
   const now = useNow(60_000); // things become overdue while the app sits open
   const { level, name, detail } = heat(tasks);
@@ -92,6 +94,18 @@ export function Today({
       </header>
 
       {focus && <Running call={focus} onOpen={onShowFocus} />}
+
+      {waiting > 0 && (
+        <Pane>
+          <button type="button" className="row-button" onClick={onChat}>
+            <Icon name="check" size={22} />
+            <span className="grow">
+              <strong>{waiting === 1 ? 'Lyra needs your OK' : `Lyra needs your OK on ${waiting} things`}</strong>
+              <span className="small muted">Nothing changes until you say yes</span>
+            </span>
+          </button>
+        </Pane>
+      )}
 
       <div className="today-actions">
         {!focus && (

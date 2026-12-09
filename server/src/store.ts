@@ -426,6 +426,19 @@ export class Store {
     return this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes > 0;
   }
 
+  /** Every column of a task as stored, so a deleted one can be put back exactly. */
+  taskSnapshot(id: string): Record<string, unknown> | null {
+    const row = this.db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+    return row ? { ...row } : null;
+  }
+
+  restoreTaskSnapshot(row: Record<string, unknown>): void {
+    const columns = Object.keys(row);
+    this.db
+      .prepare(`INSERT OR REPLACE INTO tasks (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`)
+      .run(...(Object.values(row) as (string | number | null)[]));
+  }
+
   /** Open dated tasks that have not had a reminder for their current date. */
   awaitingReminder(): Task[] {
     return (

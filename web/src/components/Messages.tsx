@@ -5,7 +5,8 @@ import { api, errorText } from '../api.ts';
 import { clock, dayName, dueLabel, timeZone } from '../format.ts';
 import { Icon, Ticks, type IconName } from '../icons.tsx';
 import { splitTexts } from '../texts.ts';
-import type { Action, Call, Memory, Message, Pending, Routines, Task } from '../types.ts';
+import type { Action, Call, Memory, Message, Pending, Proposal, Routines, Task } from '../types.ts';
+import { PlanCard } from './PlanCard.tsx';
 import { useToast } from './ui.tsx';
 
 const MARKDOWN: Components = {
@@ -40,6 +41,7 @@ const ACTION_TITLES: Record<Action['type'], string> = {
   remembered: 'Remembered',
   memory_pending: 'Wants to remember',
   forgot: 'Forgotten',
+  plan: 'Plan',
 };
 
 /** One thing Lyra did, with a way to take it back. */
@@ -68,6 +70,7 @@ interface Known {
   calls: Call[];
   memories: Memory[];
   pendingMemories: Memory[];
+  proposals: Proposal[];
   routines: Routines;
 }
 
@@ -107,6 +110,9 @@ function ActionCard({ action, known }: { action: Action; known: Known }) {
         } : undefined}
       />
     );
+  }
+  if (type === 'plan') {
+    return <PlanCard proposal={known.proposals.find((p) => p.id === taskId)} fallbackTitle={action.title} />;
   }
   if (type === 'memory_pending') {
     const waiting = known.pendingMemories.some((n) => n.id === taskId);
@@ -197,6 +203,7 @@ interface Props {
   calls: Call[];
   memories: Memory[];
   pendingMemories: Memory[];
+  proposals: Proposal[];
   routines: Routines;
   empty: ReactNode;
   onOpenPhoto: (url: string) => void;
@@ -204,11 +211,11 @@ interface Props {
   onDiscard: (clientId: string) => void;
 }
 
-export function Messages({ messages, pending, tasks, calls, memories, pendingMemories, routines, empty, onOpenPhoto, onResend, onDiscard }: Props) {
+export function Messages({ messages, pending, tasks, calls, memories, pendingMemories, proposals, routines, empty, onOpenPhoto, onResend, onDiscard }: Props) {
   const toast = useToast();
   const known = useMemo(
-    () => ({ tasks, calls, memories, pendingMemories, routines }),
-    [tasks, calls, memories, pendingMemories, routines],
+    () => ({ tasks, calls, memories, pendingMemories, proposals, routines }),
+    [tasks, calls, memories, pendingMemories, proposals, routines],
   );
   // Only messages that arrive while you watch settle into place.
   const openedAt = useRef(Date.now());

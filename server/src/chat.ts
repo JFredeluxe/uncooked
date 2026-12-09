@@ -7,6 +7,7 @@ import type { Models } from './models.ts';
 import { systemPrompt } from './prompt.ts';
 import { ProviderError, streamCompletion, type ChatMessage, type ContentPart } from './provider.ts';
 import type { Store } from './store.ts';
+import type { Proposals } from './proposals.ts';
 import { runTool, toolDefinitions } from './tools.ts';
 import type { Action, Message, Model } from './types.ts';
 
@@ -32,6 +33,8 @@ export class ChatEngine {
   }
 
   /** Set by the app, so a call Lyra sets up while chatting is picked up at once. */
+  /** Set by the app once it exists. */
+  proposals: Proposals | null = null;
   onCallsChanged: () => void = () => {};
   /** And so the phone learns about new reminder times. */
   onTasksChanged: () => void = () => {};
@@ -138,7 +141,7 @@ export class ChatEngine {
         });
         for (const call of completion.toolCalls) {
           abort.signal.throwIfAborted();
-          const { result, action } = runTool(this.store, call.function.name, call.function.arguments, { messageId: message.id });
+          const { result, action } = runTool(this.store, call.function.name, call.function.arguments, { messageId: message.id, proposals: this.proposals ?? undefined });
           if (action) {
             actions.push(action);
             if (action.type.startsWith('task_')) {

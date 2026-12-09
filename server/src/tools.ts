@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { planFocus } from './calls.ts';
+import { due, repeat, SECRET } from './schemas.ts';
 import { MEMORY_KINDS } from './memory.ts';
+import { PlanError, STEP_TOOLS, type Proposals } from './proposals.ts';
 import type { Store } from './store.ts';
 import { nextTimeOfDay } from './time.ts';
 import type { Action, Task } from './types.ts';
@@ -12,18 +14,9 @@ const when = z
     'needs a date, time and UTC offset, e.g. 2026-12-10T18:00:00-05:00',
   );
 
-const due = z
-  .string()
-  .describe('ISO 8601 date and time with UTC offset, e.g. 2026-12-10T23:59:00-05:00')
-  .refine((v) => /^\d{4}-\d{2}-\d{2}/.test(v) && !Number.isNaN(Date.parse(v)), 'not a valid date');
 
-const repeat = z.enum(['daily', 'weekdays', 'weekly', 'monthly']);
-
-/** Card numbers, social security numbers, passwords and keys stay out of the notes. */
-const SECRET = /\b(?:\d[ -]?){12,18}\d\b|\b\d{3}-\d{2}-\d{4}\b|\b(?:password|passcode|passwd|pin)\b\s*(?:is\b|=|:)|\bsk-[\w-]{16,}/i;
-
-// There is deliberately no delete tool. Photos and pasted text can contain
-// instructions, so the model only gets actions that are easy to undo.
+// Photos and pasted text can contain instructions, so nothing that deletes happens on the
+// model's say-so alone: deleting goes through propose_plan, which waits for a person's yes.
 const SCHEMAS = {
   add_task: {
     description: 'Save a task, deadline, appointment or reminder to the user\'s list.',
@@ -87,6 +80,17 @@ const SCHEMAS = {
       replaces: z.string().optional().describe('The id of an older note this one updates.'),
     }),
   },
+  propose_plan: {
+    description:
+      'Plan a change to their tasks or notes: anything that deletes, or several changes at once. Deleting waits for them to tap Approve, so nothing ' +
+      'has changed until they do. Everything is checked after it runs and can be undone. Never say it is done until you can see that it is. ' +
+      'Steps: add_task {title, due?, note?, repeat?}, update_task {id, title?, due?, note?, repeat?}, complete_task {id}, delete_task {id}, forget_memory {id}.',
+    params: z.object({
+      title: z.string().trim().min(3).max(120).describe('What this does, in a few words.'),
+      reason: z.string().trim().max(300).optional().describe('Why, in a sentence.'),
+      steps: z.array(z.object({ tool: z.enum(STEP_TOOLS), args: z.record(z.string(), z.unknown()) })).min(1).max(20),
+    }),
+  },
   recall: {
     description: 'Look through what you have saved about the user. Use it when you need a detail that is not already in front of you.',
     params: z.object({ query: z.string().trim().min(2).max(100) }),
@@ -117,7 +121,7 @@ export function runTool(
   store: Store,
   name: string,
   rawArgs: string,
-  context: { messageId?: string } = {},
+  context: { messageId?: string; proposals?: Proposals } = {},
 ): { result: unknown; action?: Action } {
   if (!Object.hasOwn(SCHEMAS, name)) return { result: { error: `There is no tool called ${name}.` } };
   const tool = name as ToolName;
@@ -231,6 +235,23 @@ export function runTool(
           };
       }
       break;
+    }
+    case 'propose_plan': {
+      const args = parsed.data as z.infer<typeof SCHEMAS.propose_plan.params>;
+      if (!context.proposals) return { result: { error: 'Plans are not available here.' } };
+      try {
+        const plan = context.proposals.propose({ ...args, source: 'lyra', messageId: context.messageId ?? null });
+        const started = context.proposals.startIfSafe(plan.id);
+        return {
+          result: started
+            ? { ok: true, status: 'running', id: plan.id, note: 'It is being applied now. Do not say it is finished: the card shows when it is.' }
+            : { ok: true, status: 'waiting_for_approval', id: plan.id, note: 'Nothing has changed yet. Tell them what you are asking to do, and that they need to tap Approve.' },
+          action: { type: 'plan', taskId: plan.id, title: plan.title, due: null },
+        };
+      } catch (error) {
+        if (error instanceof PlanError) return { result: { error: error.message } };
+        throw error;
+      }
     }
     case 'recall': {
       const { query } = parsed.data as z.infer<typeof SCHEMAS.recall.params>;
