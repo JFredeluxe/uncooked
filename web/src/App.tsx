@@ -10,6 +10,7 @@ import { PhotoInputs, usePhotos } from './components/Composer.tsx';
 import { FocusScreen, LockInSheet } from './components/Focus.tsx';
 import { ModelPicker } from './components/ModelPicker.tsx';
 import { Palette, typingIn, type Command } from './components/Palette.tsx';
+import { OfflineNotice } from './components/OfflineNotice.tsx';
 import { Pairing, takeLinkCode } from './components/Pairing.tsx';
 import { LogosContext, LyraMark, Modal, Sky, ToastProvider, useToast } from './components/ui.tsx';
 import { cookedMeter } from '../../server/src/cooked.ts';
@@ -323,6 +324,7 @@ function Home({ lyra }: { lyra: Lyra }) {
   return (
     <>
       <Sky heat={cooked} />
+      <OfflineNotice stale={lyra.stale} connected={lyra.connected} />
       <div className={wide ? 'app wide' : 'app'}>
         {!inChat && (
           <div className="side">

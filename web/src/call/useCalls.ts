@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorText } from '../api.ts';
 import type { Lyra } from '../useLyra.ts';
 import { syncAlerts } from './alerts.ts';
+import { haptic } from '../haptics.ts';
 import { unlockAudio } from './audio.ts';
 
 const HELLO = "hey! what's up?";
@@ -80,6 +81,7 @@ export function useCalls(lyra: Lyra, toast: (message: string) => void) {
   }, [answerId, ringing, answer]);
 
   const end = useCallback(() => {
+    haptic('hangup');
     const id = live.current;
     live.current = '';
     if (id) api('POST', `/api/calls/${id}/end`).catch(() => {});

@@ -855,6 +855,24 @@ try {
   await p.getByRole('button', { name: 'Call Lyra' }).waitFor();
   step('clears the chat, remembers where to open, and survives a reload');
 
+  // Offline: with the server out of reach the app still opens with what it saw last, says so, and catches up on its own.
+  const openTask = (await p.evaluate(() => fetch('/api/state').then((r) => r.json()))).tasks.find((t) => !t.done)?.title;
+  await p.waitForFunction(() => Boolean(localStorage.getItem('uncooked.snapshot')));
+  const quietBefore = problems.length;
+  await phone.setOffline(true);
+  await p.reload();
+  await p.getByText(/^Offline\. Showing what was here at/).waitFor();
+  await p.getByRole('button', { name: 'Call Lyra' }).waitFor();
+  if (openTask) await p.getByText(openTask).first().waitFor();
+  await shot(p, '27-offline');
+  await phone.setOffline(false);
+  await p.getByText(/^Offline\. Showing what was here at/).waitFor({ state: 'detached', timeout: 30_000 });
+  await p.getByRole('button', { name: 'Call Lyra' }).waitFor();
+  // The browser logs each request that failed while the network was off. Those are expected; anything else is not.
+  const duringOffline = problems.splice(quietBefore).filter((m) => !/ERR_INTERNET_DISCONNECTED|Failed to fetch|Failed to load resource|Push API in incognito/.test(m));
+  assert.deepEqual(duringOffline, [], 'nothing unexpected happened while offline');
+  step('opens offline with the last copy, says so, and catches up when the server is back');
+
   // The 500 from the fake provider, the removed device's 401s, and Chromium refusing
   // push subscriptions in a test profile are expected.
   const unexpected = problems.filter((m) => !/401 \(Unauthorized\)|WebSocket|Push API in incognito/.test(m));

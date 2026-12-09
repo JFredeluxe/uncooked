@@ -2,6 +2,7 @@ import { Button, Glass } from '@onlymoein/liquidglass';
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type Dispatch, type KeyboardEvent, type SetStateAction } from 'react';
 import { api, errorText } from '../api.ts';
 import { shrinkPhoto } from '../format.ts';
+import { haptic } from '../haptics.ts';
 import { useNow } from '../hooks.ts';
 import { Icon, type IconName } from '../icons.tsx';
 import type { Model, Photo } from '../types.ts';
@@ -115,6 +116,7 @@ export function Composer({ tray, model, busy, text, setText, chips, onSend, onSw
 
   const submit = () => {
     if (!canSend) return;
+    haptic('tap');
     onSend(text.trim(), tray.take());
     setText('');
   };

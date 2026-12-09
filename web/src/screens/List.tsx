@@ -5,6 +5,7 @@ import { api, errorText } from '../api.ts';
 import { SpaceBar } from '../components/SpaceBar.tsx';
 import { BottomSheet, ConfirmButton, Pane, useToast } from '../components/ui.tsx';
 import { doneToday, dueLabel, REPEAT_NAMES, sortTasks, timeZone, toDue, uuid } from '../format.ts';
+import { haptic } from '../haptics.ts';
 import { useNow } from '../hooks.ts';
 import { Icon } from '../icons.tsx';
 import type { Repeat, Space, Task } from '../types.ts';
@@ -31,7 +32,10 @@ function Row({ task, late, spaces }: { task: Task; late?: boolean; spaces: Space
   const toast = useToast();
   const run = (promise: Promise<unknown>) => promise.catch((error) => toast(errorText(error)));
   const toggle = (event: MouseEvent<HTMLButtonElement>) => {
-    if (!task.done) celebrate(event.currentTarget);
+    if (!task.done) {
+      celebrate(event.currentTarget);
+      haptic('done');
+    }
     void run(api('PATCH', `/api/tasks/${task.id}`, { done: !task.done, timeZone: timeZone() }));
   };
   return (

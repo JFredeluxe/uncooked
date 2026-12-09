@@ -7,6 +7,7 @@ import { api, errorText } from '../api.ts';
 import { alertsAllowed, alertsSupported, enableAlerts } from '../call/alerts.ts';
 import { ConfirmButton, Pane, RouteBadge, useToast } from '../components/ui.tsx';
 import { dayName, dueLabel, timeZone, usd } from '../format.ts';
+import { hapticsAvailable, hapticsOn, setHaptics } from '../haptics.ts';
 import { saveStartScreen, startScreen, useMedia, type StartOn } from '../hooks.ts';
 import { Icon } from '../icons.tsx';
 import { installer, isInstalled } from '../install.ts';
@@ -762,6 +763,32 @@ function CookedSettingsRows({ cooked }: { cooked: CookedSettings }) {
   );
 }
 
+/** Only on a phone or tablet that can vibrate. */
+function Buzz() {
+  const [on, setOn] = useState(hapticsOn);
+  if (!hapticsAvailable()) return null;
+  return (
+    <section>
+      <h2>Vibration</h2>
+      <Pane><ul>
+        <li className="row">
+          <span className="grow">
+            A small buzz when you tick something off or send a text
+            <span className="small muted block">Just for this device.</span>
+          </span>
+          <Switch
+            checked={on} aria-label="Vibration"
+            onCheckedChange={(next) => {
+              setOn(next);
+              setHaptics(next);
+            }}
+          />
+        </li>
+      </ul></Pane>
+    </section>
+  );
+}
+
 function OpensOn() {
   const [value, setValue] = useState<StartOn>(startScreen);
   return (
@@ -900,6 +927,7 @@ export function You({
               <Devices revision={devicesRevision} />
             </section>
             <OpensOn />
+            <Buzz />
             <Install />
             <Shortcuts />
             <Backup />

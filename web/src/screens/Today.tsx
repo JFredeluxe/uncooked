@@ -3,6 +3,7 @@ import { Button } from '@onlymoein/liquidglass';
 import { api, errorText } from '../api.ts';
 import { useState } from 'react';
 import { countdown, dayName, dueLabel, timeZone, clock } from '../format.ts';
+import { haptic } from '../haptics.ts';
 import { useNow } from '../hooks.ts';
 import { Icon, type IconName } from '../icons.tsx';
 import { focusLabel, focusProgress } from '../components/Focus.tsx';
@@ -50,7 +51,10 @@ function Due({ task, late }: { task: Task; late: boolean }) {
     <li className="task">
       <button
         type="button" className="tick" role="checkbox" aria-checked={false} aria-label={task.title}
-        onClick={() => api('PATCH', `/api/tasks/${task.id}`, { done: true, timeZone: timeZone() }).catch((e) => toast(errorText(e)))}
+        onClick={() => {
+          haptic('done');
+          api('PATCH', `/api/tasks/${task.id}`, { done: true, timeZone: timeZone() }).catch((e) => toast(errorText(e)));
+        }}
       />
       <span className="task-text">
         <span className="task-title">{task.title}</span>
