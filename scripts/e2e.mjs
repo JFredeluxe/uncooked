@@ -954,6 +954,37 @@ try {
   await p.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
   step('works in light mode, with reduced motion, and from the keyboard alone');
 
+  // Fits a small phone, a tablet and a big screen, and every control has a name a screen reader can read.
+  const unnamed = [];
+  for (const [width, height] of [[320, 568], [768, 1024], [1280, 800]]) {
+    await p.setViewportSize({ width, height });
+    for (const name of ['Today', 'Lyra', 'List', 'School', 'You']) {
+      // On a wide screen the chat is always open beside the list, so it has no tab of its own.
+      if (name === 'Lyra' && width >= 1000 && (await p.getByRole('tab', { name: /^Lyra/ }).count()) === 0) {
+        await p.getByRole('textbox', { name: 'Message Lyra' }).waitFor();
+        continue;
+      }
+      await tab(name);
+      await p.waitForTimeout(250);
+      const report = await p.evaluate(() => {
+        const over = document.documentElement.scrollWidth - window.innerWidth;
+        const named = (el) => el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.getAttribute('title')
+          || el.textContent?.trim() || (el.labels && el.labels.length > 0) || el.getAttribute('placeholder');
+        const bad = [...document.querySelectorAll('button, a[href], input, select, textarea, [role=button], [role=switch], [role=tab]')]
+          .filter((el) => el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility !== 'hidden' && !named(el))
+          .map((el) => el.outerHTML.slice(0, 90));
+        return { over, bad };
+      });
+      assert.ok(report.over <= 1, `${name} at ${width}px scrolls sideways by ${report.over}px`);
+      unnamed.push(...report.bad.map((html) => `${name} at ${width}px: ${html}`));
+      if (name === 'Today') await shot(p, `31-today-${width}`);
+      if (name === 'Lyra') await goBack(); // the chat covers the tab bar
+    }
+  }
+  assert.deepEqual([...new Set(unnamed)], [], 'every control has a name');
+  await p.setViewportSize({ width: 390, height: 844 });
+  step('fits small phones, tablets and big screens, and every control has a name');
+
   // The 500 from the fake provider, the removed device's 401s, and Chromium refusing
   // push subscriptions in a test profile are expected.
   const unexpected = problems.filter((m) => !/401 \(Unauthorized\)|WebSocket|Push API in incognito/.test(m));
