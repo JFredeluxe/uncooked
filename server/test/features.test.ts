@@ -56,7 +56,7 @@ describe('dates in the user\'s time zone', () => {
 
 describe('the spoken rundown', () => {
   const task = (title: string, due: string | null, done = false): Task =>
-    ({ id: title, title, note: '', due, done, repeat: '', doneAt: null, createdAt: 0 });
+    ({ id: title, title, note: '', due, done, repeat: '', doneAt: null, createdAt: 0, source: 'user', sourceRef: null, spaceId: null });
   const now = Date.parse('2027-01-05T08:00:00-05:00');
 
   it('covers today, anything late and what is next', () => {

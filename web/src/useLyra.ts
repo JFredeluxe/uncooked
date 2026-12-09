@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { api, errorText, UNPAIRED_EVENT } from './api.ts';
 import { timeZone, uuid } from './format.ts';
+import { forgetSnapshot, loadSnapshot, saveSnapshot } from './offline.ts';
+import { DEFAULT_COOKED } from '../../server/src/cooked.ts';
 import type { Catalog, Device, Message, Pending, Photo, ServerEvent, Snapshot } from './types.ts';
 
 export type Status = 'loading' | 'ready' | 'unpaired' | 'offline';
@@ -14,8 +16,9 @@ const EMPTY: Data = {
   keys: { mistral: null, openrouter: null },
   spend: { spent: 0, cap: null },
   logos: { mistral: null, openrouter: null },
-  ringing: null, upcomingCalls: [], pushKey: '', memories: [],
+  ringing: null, upcomingCalls: [], pushKey: '', memories: [], pendingMemories: [], autoMemory: 'on', proposals: [],
   routines: { reminders: { on: true, lead: 30 }, dailyCall: { on: false, time: '08:00' } },
+  cooked: DEFAULT_COOKED, spaces: [], activeSpace: null,
 };
 
 function upsert(list: Message[], message: Message): Message[] {
@@ -32,11 +35,20 @@ function reduce(data: Data, change: Change): Data {
     case 'cleared': return { ...data, messages: [] };
     case 'busy': return { ...data, busy: change.busy };
     case 'tasks': return { ...data, tasks: change.tasks };
-    case 'spend': return { ...data, spend: { spent: change.spent, cap: change.cap === undefined ? data.spend.cap : change.cap } };
+    case 'spend': {
+      const { type: _type, ...spend } = change;
+      return { ...data, spend: { ...data.spend, ...spend } };
+    }
     case 'keys': return { ...data, keys: change.keys };
     case 'calls': return { ...data, upcomingCalls: change.upcoming };
-    case 'memories': return { ...data, memories: change.memories };
+    case 'memories': return { ...data, memories: change.memories, pendingMemories: change.pending ?? data.pendingMemories };
+    case 'proposal': {
+      const others = data.proposals.filter((p) => p.id !== change.proposal.id);
+      return { ...data, proposals: [change.proposal, ...others].sort((a, b) => b.createdAt - a.createdAt).slice(0, 50) };
+    }
     case 'routines': return { ...data, routines: change.routines };
+    case 'cooked': return { ...data, cooked: change.cooked };
+    case 'spaces': return { ...data, spaces: change.spaces, activeSpace: change.activeSpace };
     case 'call': {
       const { call, upcoming } = change;
       const ringing = call.status === 'ringing' ? call : data.ringing?.id === call.id ? null : data.ringing;
@@ -53,6 +65,13 @@ export function useLyra() {
   const [connected, setConnected] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
   const [devicesRevision, setDevicesRevision] = useState(0);
+  const [automationsRevision, setAutomationsRevision] = useState(0);
+  const [vaultRevision, setVaultRevision] = useState(0);
+  const [schoolRevision, setSchoolRevision] = useState(0);
+  const [callsRevision, setCallsRevision] = useState(0);
+  const [calendarRevision, setCalendarRevision] = useState(0);
+  /** When the copy being shown was saved, while the server cannot be reached. Null when it is live. */
+  const [stale, setStale] = useState<number | null>(null);
   const [session, setSession] = useState(0);
   const queue = useRef(Promise.resolve());
 
@@ -67,12 +86,21 @@ export function useLyra() {
     let timer: number | undefined;
     let delay = 1000;
     let generation = 0;
+    /** Whether this session has heard from the server yet, and whether a saved copy is being shown meanwhile. */
+    let loaded = false;
+    let showingCopy = false;
     // Events that arrive while a snapshot is loading are replayed on top of it.
     let held: ServerEvent[] | null = null;
 
     const apply = (event: ServerEvent) => {
       if (event.type === 'models') return void loadCatalog();
       if (event.type === 'devices') return setDevicesRevision((n) => n + 1);
+      if (event.type === 'automations') return setAutomationsRevision((n) => n + 1);
+      if (event.type === 'vault') return setVaultRevision((n) => n + 1);
+      if (event.type === 'school') return setSchoolRevision((n) => n + 1);
+      if (event.type === 'calendar') return setCalendarRevision((n) => n + 1);
+      // The call history refetches when a call starts, ends or is removed.
+      if (event.type === 'call' || event.type === 'calls') setCallsRevision((n) => n + 1);
       if (event.type === 'message' && event.message.clientId) {
         const { clientId } = event.message;
         setPending((list) => list.filter((p) => p.clientId !== clientId));
@@ -95,6 +123,9 @@ export function useLyra() {
         }
       }
       if (stopped) return;
+      loaded = true;
+      showingCopy = false;
+      setStale(null);
       setStatus('ready');
       await loadCatalog();
     };
@@ -133,12 +164,24 @@ export function useLyra() {
       try {
         const { device } = await api<{ device: Device | null }>('GET', '/api/session');
         if (stopped || socket) return;
-        if (!device) return setStatus('unpaired');
+        if (!device) {
+          forgetSnapshot();
+          return setStatus('unpaired');
+        }
         await sync();
         if (!stopped && !socket) connect();
       } catch {
         if (stopped) return;
-        setStatus((current) => (current === 'ready' ? current : 'offline'));
+        // Nothing loaded yet: show the last copy this device saw, if there is one, rather than a blank screen.
+        const saved = loaded || showingCopy ? null : loadSnapshot();
+        if (saved) {
+          showingCopy = true;
+          dispatch({ type: 'snapshot', state: saved.state });
+          setStale(saved.savedAt);
+          setStatus('ready');
+        } else if (!showingCopy) {
+          setStatus((current) => (current === 'ready' ? current : 'offline'));
+        }
         retryLater();
       }
     }
@@ -150,6 +193,7 @@ export function useLyra() {
       else void start();
     };
     const unpaired = () => {
+      forgetSnapshot();
       stopped = true;
       window.clearTimeout(timer);
       socket?.close();
@@ -221,10 +265,17 @@ export function useLyra() {
     setSession((n) => n + 1);
   }, []);
 
+  // Keep a copy for next time, a moment after things settle.
+  useEffect(() => {
+    if (status !== 'ready' || stale !== null || !data.device) return;
+    const timer = window.setTimeout(() => saveSnapshot(data as Snapshot), 2000);
+    return () => window.clearTimeout(timer);
+  }, [data, status, stale]);
+
   const model = catalog?.groups.flatMap((g) => g.models).find((m) => m.key === catalog.selected) ?? null;
 
   return {
-    status, connected, catalog, model, pending, devicesRevision,
+    status, connected, stale, catalog, model, pending, devicesRevision, automationsRevision, vaultRevision, schoolRevision, callsRevision, calendarRevision,
     ...data,
     send, sendSpoken, discard, reload, loadCatalog,
     resend: enqueue,

@@ -32,7 +32,7 @@ export class Images {
   async save(data: Buffer, mime: string): Promise<string> {
     const id = this.store.addImage(mime);
     await writeFile(path.join(this.dir, id), data, { mode: 0o600 });
-    await this.cloud?.upload(`images/${id}`, data);
+    await this.cloud?.putImage(id, data);
     return id;
   }
 
@@ -45,7 +45,7 @@ export class Images {
       return { data: await readFile(file), mime };
     } catch {
       // After a restart on a wiped disk, photos come back one at a time as they're needed.
-      const data = await this.cloud?.download(`images/${id}`).catch(() => null);
+      const data = await this.cloud?.getImage(id).catch(() => null);
       if (!data) return null;
       await writeFile(file, data, { mode: 0o600 });
       return { data, mime };
@@ -59,6 +59,6 @@ export class Images {
 
   async remove(ids: string[]): Promise<void> {
     await Promise.all(ids.map((id) => unlink(path.join(this.dir, id)).catch(() => {})));
-    await this.cloud?.remove(ids.map((id) => `images/${id}`)).catch((error: Error) => console.error(error.message));
+    await this.cloud?.removeImages(ids).catch((error: Error) => console.error(error.message));
   }
 }

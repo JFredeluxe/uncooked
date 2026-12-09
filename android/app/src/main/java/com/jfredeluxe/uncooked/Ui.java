@@ -20,7 +20,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** The few native screens, drawn to match the app: a purple sky, glass, and the Lyra constellation. */
+/** The few native screens, drawn to match the app: a black-and-white sky, glass, and the Lyra constellation. */
 final class Ui {
     // Lyra's stars (x, y, radius) on a 100 x 100 grid, the same as the web app.
     private static final float[][] STARS = {
@@ -136,7 +136,7 @@ final class Ui {
         button.setText(label);
         button.setAllCaps(false);
         button.setTextSize(16);
-        button.setTextColor(primary ? 0xFFFFFFFF : text(context));
+        button.setTextColor(primary ? context.getColor(R.color.on_accent) : text(context));
         button.setStateListAnimator(null);
         GradientDrawable shape = glass(context, 27);
         if (primary) shape.setColor(context.getColor(R.color.accent));
@@ -151,7 +151,7 @@ final class Ui {
         return params;
     }
 
-    /** Lyra's picture: her constellation on a violet disc. */
+    /** Lyra's picture: her constellation on a black disc (white in dark mode). */
     static View mark(Context context) {
         return new View(context) {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -164,14 +164,15 @@ final class Ui {
                 float r = size * 0.4f;
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(0xFF000000);
+                int glow = getContext().getColor(R.color.mark_glow);
                 paint.setShader(new RadialGradient(x, y, size / 2f,
-                        new int[]{0x886A3DF0, 0x006A3DF0}, new float[]{0.7f, 1f}, Shader.TileMode.CLAMP));
+                        new int[]{glow, glow & 0x00FFFFFF}, new float[]{0.7f, 1f}, Shader.TileMode.CLAMP));
                 canvas.drawCircle(x, y, size / 2f, paint);
                 paint.setShader(new RadialGradient(x - r * 0.36f, y - r * 0.48f, r * 1.75f,
-                        new int[]{0xFFB49BFF, 0xFF6A3DF0, 0xFF33208C}, new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP));
+                        new int[]{getContext().getColor(R.color.mark_a), getContext().getColor(R.color.mark_b), getContext().getColor(R.color.mark_c)}, new float[]{0f, 0.56f, 1f}, Shader.TileMode.CLAMP));
                 canvas.drawCircle(x, y, r, paint);
                 float art = r * 1.52f;
-                constellation(canvas, paint, x - art * 0.53f, y - art / 2f, art, 0xFFFFFFFF, 1f);
+                constellation(canvas, paint, x - art * 0.53f, y - art / 2f, art, getContext().getColor(R.color.mark_glyph), 1f);
             }
         };
     }

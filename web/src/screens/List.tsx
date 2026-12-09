@@ -1,12 +1,14 @@
 // Everything on your plate.
 import { Button, NavigationBar, SearchField, SegmentedControl } from '@onlymoein/liquidglass';
-import { useState, type FormEvent, type MouseEvent } from 'react';
+import { useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { api, errorText } from '../api.ts';
+import { SpaceBar } from '../components/SpaceBar.tsx';
 import { BottomSheet, ConfirmButton, Pane, useToast } from '../components/ui.tsx';
-import { doneToday, dueLabel, REPEAT_NAMES, sortTasks, timeZone, toDue } from '../format.ts';
+import { doneToday, dueLabel, REPEAT_NAMES, sortTasks, timeZone, toDue, uuid } from '../format.ts';
+import { haptic } from '../haptics.ts';
 import { useNow } from '../hooks.ts';
 import { Icon } from '../icons.tsx';
-import type { Repeat, Task } from '../types.ts';
+import type { Repeat, Space, Task } from '../types.ts';
 
 /** A small burst from the tick you just tapped. */
 function celebrate(from: HTMLElement): void {
@@ -26,11 +28,14 @@ function celebrate(from: HTMLElement): void {
   window.setTimeout(() => burst.remove(), 700);
 }
 
-function Row({ task, late }: { task: Task; late?: boolean }) {
+function Row({ task, late, spaces }: { task: Task; late?: boolean; spaces: Space[] }) {
   const toast = useToast();
   const run = (promise: Promise<unknown>) => promise.catch((error) => toast(errorText(error)));
   const toggle = (event: MouseEvent<HTMLButtonElement>) => {
-    if (!task.done) celebrate(event.currentTarget);
+    if (!task.done) {
+      celebrate(event.currentTarget);
+      haptic('done');
+    }
     void run(api('PATCH', `/api/tasks/${task.id}`, { done: !task.done, timeZone: timeZone() }));
   };
   return (
@@ -50,6 +55,15 @@ function Row({ task, late }: { task: Task; late?: boolean }) {
           </span>
         )}
         {task.note && <span className="small muted">{task.note}</span>}
+        {spaces.length > 0 && (
+          <select
+            className="space-chip" value={task.spaceId ?? ''} aria-label={`Space for ${task.title}`}
+            onChange={(e) => void run(api('PATCH', `/api/tasks/${task.id}`, { spaceId: e.target.value || null }))}
+          >
+            <option value="">No space</option>
+            {spaces.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        )}
       </span>
       <ConfirmButton
         className="quiet-button" label={`Delete ${task.title}`} confirm="Delete?"
@@ -61,19 +75,24 @@ function Row({ task, late }: { task: Task; late?: boolean }) {
   );
 }
 
-function AddForm({ onAdded }: { onAdded: () => void }) {
+function AddForm({ onAdded, spaces, active }: { onAdded: () => void; spaces: Space[]; active: string | null }) {
   const toast = useToast();
+  const [spaceId, setSpaceId] = useState(active ?? '');
   const [title, setTitle] = useState('');
   const [date, setDate] = useState('');
   const [time, setTime] = useState('');
   const [repeat, setRepeat] = useState<Repeat>('');
+  // One id per task being typed, so a retry after a bad connection can't save it twice.
+  const attempt = useRef(uuid());
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     try {
       await api('POST', '/api/tasks', {
         title: title.trim(), due: toDue(date, time), repeat: date ? repeat : '', timeZone: timeZone(),
+        clientId: attempt.current, ...(spaces.length ? { spaceId: spaceId || null } : {}),
       });
+      attempt.current = uuid();
       onAdded();
     } catch (error) {
       toast(errorText(error));
@@ -103,22 +122,32 @@ function AddForm({ onAdded }: { onAdded: () => void }) {
           {Object.entries(REPEAT_NAMES).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
         </select>
       </label>
+      {spaces.length > 0 && (
+        <label className="field">
+          Space
+          <select className="field-input" value={spaceId} onChange={(e) => setSpaceId(e.target.value)} aria-label="Space">
+            <option value="">No space</option>
+            {spaces.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        </label>
+      )}
       <Button type="submit" variant="filled" size="large" disabled={!title.trim()}>Add task</Button>
     </form>
   );
 }
 
-function Group({ title, tasks, late }: { title: string; tasks: Task[]; late?: boolean }) {
+function Group({ title, tasks, late, spaces }: { title: string; tasks: Task[]; late?: boolean; spaces: Space[] }) {
   if (tasks.length === 0) return null;
   return (
     <section>
       <div className="section-head"><h2>{title}</h2></div>
-      <Pane><ul>{tasks.map((task) => <Row key={task.id} task={task} late={late} />)}</ul></Pane>
+      <Pane><ul>{tasks.map((task) => <Row key={task.id} task={task} late={late} spaces={spaces} />)}</ul></Pane>
     </section>
   );
 }
 
-export function List({ tasks }: { tasks: Task[] }) {
+export function List({ tasks, spaces, active }: { tasks: Task[]; spaces: Space[]; active: string | null }) {
+  const open = spaces.filter((s) => s.archivedAt === null);
   useNow(60_000);
   const [view, setView] = useState('open');
   const [query, setQuery] = useState('');
@@ -137,6 +166,7 @@ export function List({ tasks }: { tasks: Task[] }) {
         trailing={<Button icon={<Icon name="plus" size={22} />} aria-label="Add task" onClick={() => setAdding(true)} />}
       />
       <div className="screen-body">
+        <SpaceBar spaces={spaces} active={active} />
         <SearchField value={query} onValueChange={setQuery} aria-label="Search your list" variant="fill" />
         <SegmentedControl
           aria-label="Show" value={view} onValueChange={setView}
@@ -145,14 +175,14 @@ export function List({ tasks }: { tasks: Task[] }) {
         {wins > 0 && <p className="wins">{wins} done today</p>}
         {view === 'open' ? (
           <>
-            <Group title="Overdue" tasks={groups.overdue} late />
-            <Group title="Today" tasks={groups.today} />
-            <Group title="Upcoming" tasks={groups.later} />
-            <Group title="No date" tasks={groups.someday} />
+            <Group title="Overdue" tasks={groups.overdue} late spaces={open} />
+            <Group title="Today" tasks={groups.today} spaces={open} />
+            <Group title="Upcoming" tasks={groups.later} spaces={open} />
+            <Group title="No date" tasks={groups.someday} spaces={open} />
           </>
         ) : (
           groups.done.length > 0 && (
-            <Pane><ul>{groups.done.slice(0, 50).map((task) => <Row key={task.id} task={task} />)}</ul></Pane>
+            <Pane><ul>{groups.done.slice(0, 50).map((task) => <Row key={task.id} task={task} spaces={open} />)}</ul></Pane>
           )
         )}
         {empty && (
@@ -164,7 +194,7 @@ export function List({ tasks }: { tasks: Task[] }) {
         )}
       </div>
       <BottomSheet open={adding} onClose={() => setAdding(false)} label="New task" tall>
-        <AddForm onAdded={() => setAdding(false)} />
+        <AddForm key={String(adding)} onAdded={() => setAdding(false)} spaces={open} active={active} />
       </BottomSheet>
     </div>
   );

@@ -5,4 +5,7 @@
     <string name="shortcut_call">Call Lyra</string>
     <string name="shortcut_focus">Lock in</string>
     <string name="shortcut_list">Your list</string>
+    <string name="widget_description">Call Lyra, lock in, or open your list.</string>
+    <!-- Where the app looks for newer releases. Change it if you fork the project. -->
+    <string name="update_repo" translatable="false">JFredeluxe/uncooked</string>
 </resources>

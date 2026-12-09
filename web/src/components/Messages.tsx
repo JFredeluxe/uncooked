@@ -5,7 +5,8 @@ import { api, errorText } from '../api.ts';
 import { clock, dayName, dueLabel, timeZone } from '../format.ts';
 import { Icon, Ticks, type IconName } from '../icons.tsx';
 import { splitTexts } from '../texts.ts';
-import type { Action, Call, Memory, Message, Pending, Routines, Task } from '../types.ts';
+import type { Action, Call, Memory, Message, Pending, Proposal, Routines, Task } from '../types.ts';
+import { PlanCard } from './PlanCard.tsx';
 import { useToast } from './ui.tsx';
 
 const MARKDOWN: Components = {
@@ -38,7 +39,9 @@ const ACTION_TITLES: Record<Action['type'], string> = {
   focus_started: 'Locked in',
   daily_set: 'Daily rundown',
   remembered: 'Remembered',
+  memory_pending: 'Wants to remember',
   forgot: 'Forgotten',
+  plan: 'Plan',
 };
 
 /** One thing Lyra did, with a way to take it back. */
@@ -66,6 +69,8 @@ interface Known {
   tasks: Task[];
   calls: Call[];
   memories: Memory[];
+  pendingMemories: Memory[];
+  proposals: Proposal[];
   routines: Routines;
 }
 
@@ -103,6 +108,20 @@ function ActionCard({ action, known }: { action: Action; known: Known }) {
           label: 'Turn off',
           run: () => api('PUT', '/api/routines', { dailyCall: { on: false, time }, timeZone: timeZone() }),
         } : undefined}
+      />
+    );
+  }
+  if (type === 'plan') {
+    return <PlanCard proposal={known.proposals.find((p) => p.id === taskId)} fallbackTitle={action.title} />;
+  }
+  if (type === 'memory_pending') {
+    const waiting = known.pendingMemories.some((n) => n.id === taskId);
+    const kept = known.memories.some((n) => n.id === taskId);
+    return (
+      <Card
+        icon="bookmark" title={action.title} faded={!waiting && !kept}
+        detail={waiting ? 'Lyra would like to remember this' : kept ? 'Lyra will remember this' : 'Not kept'}
+        button={waiting ? { label: 'Keep', run: () => api('POST', `/api/memories/${taskId}/approve`) } : undefined}
       />
     );
   }
@@ -160,7 +179,10 @@ const Reply = memo(function Reply({ message, known, latest, fresh, onRetry }: {
         </div>
       ))}
       {text && status !== 'streaming' && (
-        <span className="meta">{status === 'stopped' ? 'Stopped, ' : ''}{clock(message.createdAt)}</span>
+        <span className="meta">
+          {status === 'stopped' ? 'Stopped, ' : ''}{clock(message.createdAt)}
+          {message.routeNote ? `, ${message.routeNote}` : ''}
+        </span>
       )}
       {status === 'error' && (
         <div className="notice" role="alert">
@@ -183,6 +205,8 @@ interface Props {
   tasks: Task[];
   calls: Call[];
   memories: Memory[];
+  pendingMemories: Memory[];
+  proposals: Proposal[];
   routines: Routines;
   empty: ReactNode;
   onOpenPhoto: (url: string) => void;
@@ -190,9 +214,12 @@ interface Props {
   onDiscard: (clientId: string) => void;
 }
 
-export function Messages({ messages, pending, tasks, calls, memories, routines, empty, onOpenPhoto, onResend, onDiscard }: Props) {
+export function Messages({ messages, pending, tasks, calls, memories, pendingMemories, proposals, routines, empty, onOpenPhoto, onResend, onDiscard }: Props) {
   const toast = useToast();
-  const known = useMemo(() => ({ tasks, calls, memories, routines }), [tasks, calls, memories, routines]);
+  const known = useMemo(
+    () => ({ tasks, calls, memories, pendingMemories, proposals, routines }),
+    [tasks, calls, memories, pendingMemories, proposals, routines],
+  );
   // Only messages that arrive while you watch settle into place.
   const openedAt = useRef(Date.now());
   const scroller = useRef<HTMLDivElement>(null);

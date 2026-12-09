@@ -73,31 +73,6 @@ export function sortTasks(tasks: Task[]) {
   };
 }
 
-export const HEAT_LEVELS = ['Uncooked', 'Warming up', 'Kinda cooked', 'Cooked', 'Burnt'] as const;
-
-export interface Heat {
-  /** 0 is nothing pressing, 4 is on fire. */
-  level: 0 | 1 | 2 | 3 | 4;
-  name: (typeof HEAT_LEVELS)[number];
-  detail: string;
-}
-
-/** How cooked you are: late things weigh most, then today, then tomorrow. */
-export function heat(tasks: Task[]): Heat {
-  const { overdue, today, later } = sortTasks(tasks);
-  const tomorrow = later.filter((t) => daysFromNow(dueDate(t.due!)) === 1);
-  const score = overdue.length * 3 + today.length * 2 + tomorrow.length;
-  const level = score === 0 ? 0 : score < 3 ? 1 : score < 6 ? 2 : score < 10 ? 3 : 4;
-  const parts = [
-    overdue.length && `${overdue.length} overdue`,
-    today.length && `${today.length} due today`,
-    tomorrow.length && `${tomorrow.length} due tomorrow`,
-  ].filter(Boolean);
-  const next = later[0];
-  const detail = parts.length ? parts.join(', ') : next ? `Next: ${next.title}, ${dayName(dueDate(next.due!))}` : 'Nothing due';
-  return { level, name: HEAT_LEVELS[level], detail };
-}
-
 /** Tasks finished since midnight. */
 export const doneToday = (tasks: Task[]): number =>
   tasks.filter((t) => t.done && t.doneAt !== null && daysFromNow(new Date(t.doneAt)) === 0).length;

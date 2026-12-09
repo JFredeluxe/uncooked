@@ -28,12 +28,17 @@ const OPENROUTER_GROUPS: [prefix: string, group: GroupName][] = [
   ['anthropic/', 'Claude'],
 ];
 
+/** A provider-reported window, or null. Never a guess. */
+const windowSize = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
+
 export const modelKey = (route: Route, id: string): string => `${route}:${id}`;
 
 export interface MistralListEntry {
   id: string;
   aliases?: string[];
   deprecation?: string | null;
+  max_context_length?: number;
   capabilities?: { completion_chat?: boolean; function_calling?: boolean; vision?: boolean };
 }
 
@@ -47,6 +52,7 @@ export function fromMistralList(entries: MistralListEntry[]): Model[] {
       key: modelKey('mistral', id), id, route: 'mistral', group, name, input, output,
       vision: entry.capabilities?.vision === true,
       tools: entry.capabilities?.function_calling === true,
+      context: windowSize(entry.max_context_length),
     });
   };
 
@@ -80,6 +86,7 @@ export function fromMistralList(entries: MistralListEntry[]): Model[] {
 export interface OpenRouterListEntry {
   id: string;
   name?: string;
+  context_length?: number;
   pricing?: { prompt?: string; completion?: string };
   architecture?: { input_modalities?: string[]; output_modalities?: string[] };
   supported_parameters?: string[];
@@ -112,6 +119,7 @@ export function fromOpenRouterList(entries: OpenRouterListEntry[], now = new Dat
       output: perMillion(entry.pricing?.completion),
       vision: entry.architecture?.input_modalities?.includes('image') ?? false,
       tools: entry.supported_parameters?.includes('tools') ?? false,
+      context: windowSize(entry.context_length),
     });
   }
   return models;
@@ -166,5 +174,5 @@ export function customModel(route: Route, id: string): Model {
             : /^anthropic\//.test(lower) ? 'Claude'
               : route === 'mistral' ? 'Mistral' : 'Other';
   // We cannot know what a hand-typed model supports, so let the provider say no.
-  return { key: modelKey(route, id), id, route, group, name: id, input: null, output: null, vision: true, tools: true, custom: true };
+  return { key: modelKey(route, id), id, route, group, name: id, input: null, output: null, vision: true, tools: true, context: null, custom: true };
 }

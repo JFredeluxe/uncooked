@@ -2,6 +2,10 @@ plugins {
     id 'com.android.application'
 }
 
+// A permanent signing key, when the owner has made one (see docs/ANDROID-SIGNING.md).
+// Without it, the build falls back to a throwaway key so the app still installs.
+def keystoreFile = System.getenv('UNCOOKED_KEYSTORE_FILE')
+
 android {
     namespace = 'com.jfredeluxe.uncooked'
     compileSdk = 36
@@ -10,15 +14,27 @@ android {
         applicationId = 'com.jfredeluxe.uncooked'
         minSdk = 27
         targetSdk = 36
-        versionCode = 4
-        versionName = '2.0.0'
+        versionCode = 20100
+        versionName = '2.1.0'
+    }
+
+    signingConfigs {
+        if (keystoreFile) {
+            owner {
+                storeFile = file(keystoreFile)
+                storePassword = System.getenv('UNCOOKED_KEYSTORE_PASSWORD')
+                keyAlias = System.getenv('UNCOOKED_KEY_ALIAS')
+                keyPassword = System.getenv('UNCOOKED_KEY_PASSWORD')
+            }
+        }
     }
 
     buildTypes {
         release {
-            // Signed with the build machine's own debug key so it installs. That key is
-            // new on every build: remove the old app before installing a newer one.
-            signingConfig = signingConfigs.debug
+            // With the owner's key, every build is signed the same way and installs over
+            // the last one. Without it, the build machine's debug key is used, which is
+            // new every time: remove the old app before installing a newer one.
+            signingConfig = keystoreFile ? signingConfigs.owner : signingConfigs.debug
         }
     }
 

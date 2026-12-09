@@ -1,7 +1,7 @@
 name: Android
 on:
   push:
-    paths: ['android/**', 'scripts/android-smoke.sh', '.github/workflows/android.yml']
+    paths: ['android/**', 'scripts/android-smoke.sh', 'scripts/android-checks.sh', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,18 +14,36 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      # Only runs once the owner adds the key as repository secrets (docs/ANDROID-SIGNING.md).
+      - name: Use the permanent signing key, if there is one
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/uncooked.jks"
+            echo "UNCOOKED_KEYSTORE_FILE=$RUNNER_TEMP/uncooked.jks" >> "$GITHUB_ENV"
+            echo "Signing with the permanent key."
+          else
+            echo "No permanent key set. Signing with a throwaway key."
+          fi
+      - name: Check the plain-Java parts
+        run: bash scripts/android-checks.sh
       - name: Build the APK
         working-directory: android
+        env:
+          UNCOOKED_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          UNCOOKED_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          UNCOOKED_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew --no-daemon assembleRelease assembleDebug
       - run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk dist/Uncooked-2.0.0.apk
-          "$ANDROID_HOME"/build-tools/36.0.0/apksigner verify --verbose dist/Uncooked-2.0.0.apk
+          cp android/app/build/outputs/apk/release/app-release.apk dist/Uncooked-2.1.0.apk
+          "$ANDROID_HOME"/build-tools/36.0.0/apksigner verify --verbose --print-certs dist/Uncooked-2.1.0.apk
       # The one to download and put on a phone.
       - uses: actions/upload-artifact@v4
         with:
-          name: Uncooked-2.0.0-apk
-          path: dist/Uncooked-2.0.0.apk
+          name: Uncooked-2.1.0-apk
+          path: dist/Uncooked-2.1.0.apk
           if-no-files-found: error
       # Same app with test hooks, only for the emulator job below.
       - uses: actions/upload-artifact@v4
@@ -55,7 +73,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Ring the app on an emulator
-        run: bash scripts/android-smoke.sh apk/test-apk/app-debug.apk apk/Uncooked-2.0.0-apk/Uncooked-2.0.0.apk
+        run: bash scripts/android-smoke.sh apk/test-apk/app-debug.apk apk/Uncooked-2.1.0-apk/Uncooked-2.1.0.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

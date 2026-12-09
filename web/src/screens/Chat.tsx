@@ -98,7 +98,7 @@ export function Chat(props: Props) {
     >
       <Messages
         messages={lyra.messages} pending={lyra.pending} tasks={lyra.tasks} calls={lyra.upcomingCalls}
-        memories={lyra.memories} routines={lyra.routines}
+        memories={lyra.memories} pendingMemories={lyra.pendingMemories} proposals={lyra.proposals} routines={lyra.routines}
         onOpenPhoto={onOpenPhoto} onResend={lyra.resend} onDiscard={lyra.discard}
         empty={<Empty lyra={lyra} heat={heat} tray={tray} onKeys={onKeys} onLockIn={onLockIn} />}
       />

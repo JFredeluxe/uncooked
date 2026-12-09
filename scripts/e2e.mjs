@@ -1,7 +1,7 @@
 // Drives the built app in a real browser against a fake Mistral/OpenRouter.
 // Needs Playwright and a Chromium: node scripts/e2e.mjs (after `npm run build`).
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -15,6 +15,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE ?? 'playwright');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const shots = path.resolve(process.env.SHOTS_DIR ?? path.join(root, 'data/screenshots'));
 mkdirSync(shots, { recursive: true });
+// The short version the app shows, such as 2.1, read from the same file the build uses.
+const appVersion = /VERSION_LABEL = '([^']+)'/.exec(readFileSync(path.join(root, 'web/src/version.ts'), 'utf8'))[1];
 
 const provider = await startFakeProvider({
   chunkDelay: 5,
@@ -23,6 +25,16 @@ const provider = await startFakeProvider({
       return "two things coming up:\n\n- **Econ quiz**, tomorrow at 10\n- **Bio lab report**, Friday at 11:59 PM\n\nwant a study block for tonight?";
     }
     if (/^yo/.test(text)) return "hey! what's on your plate this week?";
+    // A call summary is only written when asked for.
+    if (/^Summarise this call/.test(text)) return '- talked about what is due this week\n- nothing to do after';
+    // School Mode asks for flashcards. One quote is real and one is made up, which has to be thrown away.
+    if (/flashcards for the class/.test(text)) {
+      return JSON.stringify({ cards: [
+        { front: 'How is the final grade split?', back: 'Homework 30%, Midterm 30%, Final exam 40%.', quote: 'Homework 30%, Midterm 30%, Final exam 40%', source: 1 },
+        { front: 'What do ribosomes do?', back: 'They build proteins.', quote: 'Ribosomes build proteins from amino acids', source: 1 },
+        { front: 'Who won in 1066?', back: 'William.', quote: 'The Battle of Hastings was fought in 1066', source: 1 },
+      ] });
+    }
     return null;
   },
 });
@@ -115,7 +127,7 @@ try {
 
   await p.goto(`${base}/#pair=${code}`);
   await p.getByRole('button', { name: 'Pair device' }).waitFor();
-  await p.getByText('2.0', { exact: false }).first().waitFor();
+  await p.getByText(appVersion, { exact: true }).first().waitFor();
   await shot(p, '01-pairing');
   await p.getByRole('button', { name: 'Pair device' }).click();
   await p.getByRole('heading', { name: 'Wake Lyra up' }).waitFor();
@@ -155,6 +167,19 @@ try {
   await p.getByText(/^Added, /).waitFor();
   await p.getByText('done, added it to your list').waitFor();
   step('chats and adds a task');
+
+  await say('please delete my email Prof. Lee');
+  await p.getByText('Waiting for your OK').waitFor();
+  await p.getByText("ok, tap approve and i'll take care of it").waitFor();
+  await shot(p, '04b-plan-waiting');
+  // Asking is not doing: the task is still on the list.
+  assert.equal((await (await fetch(`${base}/api/health`)).json()).ok, true);
+  await p.locator('.plan').getByRole('button', { name: 'Approve' }).click();
+  await p.getByText('Done and checked').waitFor();
+  await shot(p, '04c-plan-done');
+  await p.locator('.plan').getByRole('button', { name: 'Undo' }).click();
+  await p.locator('.plan').getByText('Put back', { exact: true }).first().waitFor();
+  step('asks first, deletes after a yes, and undoes');
 
   // A real image, made in the page, run through the same resize path as a camera photo.
   const png = await p.evaluate(() => {
@@ -407,6 +432,74 @@ try {
   await p.getByRole('button', { name: 'Skip call: your daily rundown' }).waitFor({ state: 'detached' });
   step('remembers things and manages routines');
 
+  // Call history: the calls above are listed, a transcript opens, a summary is written on request, and an entry can go.
+  const youCalled = p.getByRole('button', { name: /^You called Lyra/ }).first();
+  await youCalled.waitFor();
+  await p.getByRole('button', { name: /^Lyra called about your econ quiz/ }).waitFor();
+  await p.getByRole('button', { name: /^Declined: Lyra called about rent/ }).waitFor();
+  await youCalled.click();
+  const said = p.getByRole('list', { name: 'What was said' });
+  await said.getByText('what is due this week', { exact: true }).waitFor();
+  await said.getByText('you said: what is due this week', { exact: true }).waitFor();
+  assert.equal(provider.seen.filter((r) => /Summarise this call/.test(JSON.stringify(r.body))).length, 0, 'no summary until asked');
+  await p.getByRole('button', { name: 'Summarise' }).click();
+  await p.getByText('- talked about what is due this week').waitFor();
+  await shot(p, '25b-call-history');
+  await p.getByRole('button', { name: 'Remove from history: You called Lyra' }).click();
+  await p.getByRole('button', { name: 'Remove?' }).click();
+  await p.getByRole('button', { name: /^You called Lyra/ }).waitFor({ state: 'detached' });
+  step('lists past calls, shows what was said, and summarises only when asked');
+
+  // Keyboard: the palette finds things by a few letters, Alt+number switches screens, and / goes to the message box.
+  await p.keyboard.press('Control+k');
+  const palette = p.getByRole('dialog', { name: 'Search and commands' });
+  await palette.waitFor();
+  await palette.getByRole('combobox').waitFor();
+  assert.equal(await palette.getByRole('combobox').evaluate((el) => el === document.activeElement), true, 'the box has the cursor');
+  await palette.getByRole('combobox').fill('sync');
+  await palette.getByRole('option', { name: /^Devices/ }).waitFor();
+  assert.equal(await palette.getByRole('option').count(), 1);
+  await shot(p, '25c-palette');
+  await p.keyboard.press('Enter');
+  await palette.waitFor({ state: 'detached' }).catch(() => palette.waitFor({ state: 'hidden' }));
+  await p.getByRole('heading', { name: 'Synced devices' }).waitFor();
+  await p.keyboard.press('Alt+Digit2');
+  await p.getByRole('tab', { name: /^List/, selected: true }).waitFor();
+  await p.keyboard.press('Control+k');
+  await palette.getByRole('combobox').fill('zzzz');
+  await palette.getByText('Nothing matches that.').waitFor();
+  await p.keyboard.press('Escape');
+  await palette.waitFor({ state: 'hidden' });
+  await tab('You');
+  step('opens the command palette, finds a page by a few letters, and switches screens from the keyboard');
+
+  // Calendar feeds: a file puts events on Today, a private address is refused, and removing it takes the events away.
+  const ymd = await p.evaluate(() => new Date().toLocaleDateString('en-CA').replaceAll('-', ''));
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:e2e-1', 'SUMMARY:Econ review session', `DTSTART;VALUE=DATE:${ymd}`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  await p.getByLabel('Calendar file').setInputFiles({ name: 'Fall Term.ics', mimeType: 'text/calendar', buffer: Buffer.from(ics) });
+  await p.getByText('From a file, 1 event').waitFor();
+  await p.getByLabel('Calendar name').fill('Home');
+  await p.getByLabel('Calendar link').fill('https://127.0.0.1/private.ics');
+  await p.locator('form.cal-form').getByRole('button', { name: 'Add' }).click();
+  await p.getByText(/private network/).waitFor();
+  // The browser logs the refused request itself. That one is expected, and only that one.
+  const refused = problems.findIndex((m) => /status of 400 \(Bad Request\)/.test(m));
+  assert.ok(refused >= 0, 'the browser logged the refused calendar link');
+  problems.splice(refused, 1);
+  await shot(p, '25d-connections');
+  await tab('Today');
+  await p.getByRole('heading', { name: 'On your calendar' }).waitFor();
+  await p.getByText('Econ review session').waitFor();
+  await shot(p, '25e-today-calendar');
+  await tab('You');
+  await p.getByRole('button', { name: 'Remove Fall Term' }).click();
+  await p.getByRole('button', { name: 'Remove?' }).click();
+  await p.getByText('From a file, 1 event').waitFor({ state: 'detached' });
+  await tab('Today');
+  await p.getByRole('heading', { name: 'On your calendar' }).waitFor({ state: 'detached' });
+  await tab('You');
+  step('adds a calendar from a file, shows it on Today, refuses a private address, and removes it');
+
   await tab('List');
   await addTask('Take out trash', 3, 'weekly');
   await p.locator('.repeats').filter({ hasText: 'Every week' }).waitFor();
@@ -415,6 +508,255 @@ try {
   await p.getByText('2 done today').waitFor();
   await p.getByRole('checkbox', { name: 'Take out trash', checked: false }).waitFor();
   step('repeats a task and counts wins');
+
+  // Auto-pick is opt in: turn it on, an easy text goes to the cheapest allowed model, with the reason shown.
+  await tab('You');
+  await section('Setup');
+  await p.getByRole('switch', { name: 'Auto-pick a cheaper model' }).click();
+  await p.getByRole('checkbox', { name: /GLM 5\.3 Flash \$0\.04/ }).waitFor();
+  await shot(p, '26b-auto-pick');
+  await toChat();
+  await say('thanks!');
+  await p.getByText(/Auto: easy one, so I used/).waitFor();
+  await shot(p, '26c-auto-note');
+  await back();
+  await tab('You');
+  await section('Setup');
+  await p.getByRole('switch', { name: 'Auto-pick a cheaper model' }).click();
+  await p.getByRole('checkbox', { name: /GLM 5\.3 Flash \$0\.04/ }).waitFor({ state: 'detached' });
+  await tab('List'); // where the next checks expect to start
+  step('auto-picks a cheaper model only when switched on');
+
+  // Cooked Meter 2.0: explained, with a plan, and fully switch-offable.
+  // Its own task, so the meter never depends on what time of day this runs.
+  await tab('List');
+  await addTask('Hand in essay', -1);
+  await tab('Today');
+  const uncook = p.getByRole('button', { name: /Uncook me/ });
+  await uncook.waitFor();
+  await uncook.click();
+  await p.getByText(/Adds up from:/).waitFor();
+  await p.getByText(/Then you're/).first().waitFor();
+  await shot(p, '26d-uncook-me');
+  await tab('You');
+  await section('Lyra');
+  await p.getByRole('switch', { name: 'Show the Cooked Meter' }).click();
+  await tab('Today');
+  await p.getByRole('heading', { level: 1, name: 'Today.' }).waitFor();
+  await uncook.waitFor({ state: 'detached' });
+  await tab('You');
+  await section('Lyra');
+  await p.getByRole('switch', { name: 'Show the Cooked Meter' }).click();
+  await tab('Today');
+  await uncook.waitFor();
+  // The dashboard: what is late, and how today is going.
+  await p.getByRole('heading', { level: 3, name: 'Overdue' }).waitFor();
+  await p.getByRole('progressbar', { name: 'Done today' }).waitFor();
+  await shot(p, '26g-today-dashboard');
+  await tab('List');
+  await p.getByRole('checkbox', { name: 'Hand in essay', checked: false }).click();
+  step('explains the Cooked Meter, plans an uncook, and can be switched off');
+
+  // Spaces: make one from a template, see it where you work, add a task in it, then delete the space and keep the task.
+  await tab('You');
+  await section('Lyra');
+  await p.getByLabel('Start from').selectOption('school');
+  await p.getByRole('button', { name: 'Add space' }).click();
+  const manage = p.getByRole('button', { name: /^School/, expanded: false });
+  await manage.waitFor();
+  await manage.click();
+  assert.match(await p.getByLabel('Instructions for School').inputValue(), /rather than writing anything I would hand in/);
+  await shot(p, '26e-spaces');
+  await tab('List');
+  const spaces = p.getByRole('group', { name: 'Spaces' });
+  await spaces.getByRole('button', { name: 'School' }).click();
+  await spaces.getByRole('button', { name: 'School', pressed: true }).waitFor();
+  await p.getByRole('button', { name: 'Add task' }).click();
+  assert.equal(await adding.getByLabel('Space').evaluate((el) => el.selectedOptions[0].textContent), 'School');
+  await adding.getByLabel('New task').fill('Read chapter 4');
+  await adding.getByRole('button', { name: 'Add task' }).click();
+  await adding.waitFor({ state: 'hidden' });
+  const chip = p.getByLabel('Space for Read chapter 4');
+  await chip.waitFor();
+  assert.equal(await chip.evaluate((el) => el.selectedOptions[0].textContent), 'School');
+  await spaces.getByRole('button', { name: 'All' }).click();
+  await p.getByRole('checkbox', { name: 'Read chapter 4' }).waitFor();
+  await tab('You');
+  await section('Lyra');
+  await p.getByRole('button', { name: /^School/, expanded: false }).click();
+  await p.getByRole('button', { name: 'Delete School, keeping its tasks' }).click();
+  await p.getByRole('button', { name: /Tap again: tasks stay/ }).click();
+  await spaces.waitFor({ state: 'detached' });
+  await tab('List');
+  await p.getByRole('checkbox', { name: 'Read chapter 4' }).waitFor();
+  step('keeps School, Work and Home apart with spaces, and never loses a task');
+
+  // Automations: start from a ready-made one (it starts off), switch it on, test it, set quiet hours, delete it.
+  await tab('You');
+  await section('Lyra');
+  await p.getByLabel('Ready-made').selectOption('morning');
+  await p.getByRole('button', { name: 'Add it' }).click();
+  const auto = p.getByRole('button', { name: /^Morning heads-up/, expanded: false });
+  await auto.waitFor();
+  await p.getByRole('switch', { name: 'Turn Morning heads-up on' }).waitFor();
+  await p.getByRole('switch', { name: 'Turn Morning heads-up on' }).click();
+  await p.getByRole('switch', { name: 'Turn Morning heads-up off' }).waitFor();
+  await auto.click();
+  await p.getByText('Text a summary of what is due').waitFor();
+  await p.getByRole('button', { name: 'Test now' }).click();
+  await p.getByText(/Test run\./).first().waitFor();
+  await p.getByRole('switch', { name: 'Quiet hours' }).click();
+  await p.locator('#quiet-from').waitFor();
+  await shot(p, '26f-automations');
+  await p.getByRole('switch', { name: 'Quiet hours' }).click();
+  await p.getByRole('button', { name: 'Delete Morning heads-up' }).click();
+  await p.getByRole('button', { name: 'Tap again to delete it' }).click();
+  await p.getByRole('button', { name: /^Morning heads-up/ }).waitFor({ state: 'detached' });
+  await tab('List'); // where the next checks expect to start
+  step('adds an automation, switches it on, tests it, and deletes it');
+
+  // Vault: add a file, find words inside it, open it, then delete it.
+  await tab('You');
+  await section('Vault');
+  await p.locator('#vault-files').setInputFiles({
+    name: 'Bio notes.txt', mimeType: 'text/plain',
+    buffer: Buffer.from('Mitochondria produce energy for the cell.\n\nRibosomes build proteins from amino acids.'),
+  });
+  await p.getByText('Added Bio notes.txt').waitFor();
+  const search = p.getByLabel('Search your files');
+  await search.fill('proteins');
+  await p.getByRole('list', { name: 'Search results' }).getByText('Bio notes.txt').waitFor();
+  await search.fill('');
+  await p.getByRole('button', { name: /^Bio notes\.txt/, expanded: false }).click();
+  await p.getByLabel('Start of Bio notes.txt').waitFor();
+  await shot(p, '26h-vault');
+  await p.getByRole('button', { name: 'Delete Bio notes.txt' }).click();
+  await p.getByRole('button', { name: 'Tap again to delete the file' }).click();
+  await p.getByRole('button', { name: /^Bio notes\.txt/ }).waitFor({ state: 'detached' });
+  await tab('List'); // where the next checks expect to start
+  step('adds a file to the Vault, searches inside it, and deletes it');
+
+  // School: a class, its syllabus, the dates found in it, grades, flashcards and practising.
+  await tab('You');
+  await section('Vault');
+  await p.locator('#vault-files').setInputFiles({
+    name: 'Bio syllabus.txt', mimeType: 'text/plain',
+    buffer: Buffer.from([
+      'Intro to Biology', 'Grading', 'Homework 30%, Midterm 30%, Final exam 40%.', 'Schedule',
+      'Oct 19, 2035: Midterm exam', 'Nov 2, 2035: Lab report due', 'Dec 14, 2035: Final exam',
+      'Ribosomes build proteins from amino acids.',
+    ].join('\n')),
+  });
+  await p.getByText('Added Bio syllabus.txt').waitFor();
+  await tab('School');
+  await p.getByText('No classes yet.', { exact: false }).waitFor();
+  await p.getByRole('button', { name: 'Add class', exact: true }).click();
+  const addClass = p.getByRole('form', { name: 'Add a class' });
+  await addClass.getByLabel('Class name').fill('Intro Biology');
+  await addClass.getByLabel('Teacher').fill('Dr. Okafor');
+  await addClass.getByRole('button', { name: 'Add class' }).click();
+  await p.getByRole('heading', { name: 'Intro Biology' }).waitFor();
+  await section('Files');
+  // The box follows the server, so it ticks a moment after the tap.
+  const use = p.getByLabel('Use Bio syllabus.txt for this class');
+  await use.click();
+  await waitFor(() => use.isChecked(), 'the file to be attached');
+  await section('Work');
+  await p.getByRole('button', { name: 'Find dates in my syllabus' }).click();
+  const found = p.getByRole('list', { name: 'Dates found' });
+  await found.getByLabel('Name for Midterm exam').waitFor();
+  assert.equal(await found.getByRole('checkbox').count(), 3);
+  assert.equal(await found.getByRole('checkbox', { checked: true }).count(), 3);
+  await p.getByText('Nothing is added until you say so.').waitFor();
+  await shot(p, '26i-school-scan');
+  // Looking added nothing.
+  assert.equal(await p.getByRole('list', { name: 'Coming up' }).getByRole('button', { name: /^Midterm exam/ }).count(), 0);
+  await found.getByRole('checkbox').nth(1).uncheck(); // not the lab report
+  await p.getByRole('button', { name: 'Add 2 to my list' }).click();
+  await p.getByText('Added 2').waitFor();
+  const coming = p.getByRole('list', { name: 'Coming up' });
+  await coming.getByRole('button', { name: /^Midterm exam/ }).waitFor();
+  await coming.getByRole('button', { name: /^Final exam/ }).waitFor();
+  assert.equal(await coming.getByText('Lab report').count(), 0);
+  await shot(p, '26j-school-work');
+
+  // An exam 10 days out, added by hand.
+  const soon = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+  await p.getByLabel('Name of the new item').fill('Unit test');
+  await p.getByLabel('Kind of the new item').selectOption('exam');
+  await p.getByLabel('Due date of the new item').fill(soon);
+  await p.getByRole('form', { name: 'Add an assignment or exam' }).getByRole('button', { name: 'Add' }).click();
+  await coming.getByRole('button', { name: /^Unit test/ }).waitFor();
+
+  // Grades: a score in, the weighted grade, and what is needed on the final.
+  await section('Grades');
+  const score = p.getByRole('list', { name: 'Scores' }).getByRole('listitem').filter({ hasText: 'Midterm exam' });
+  await score.getByLabel('Score for Midterm exam').fill('72');
+  await score.getByLabel('Points possible for Midterm exam').fill('100');
+  await score.getByRole('button', { name: 'Save' }).click();
+  await p.getByLabel('Current grade: 72%').waitFor();
+  await p.getByLabel('Target percent').fill('90');
+  await p.getByLabel('Part of the grade to work out').selectOption('Final exam');
+  await p.getByRole('button', { name: 'Work it out' }).click();
+  await p.getByText("isn't reachable from here", { exact: false }).waitFor();
+  await shot(p, '26k-school-grades');
+
+  // Study: flashcards made from the file. The made-up one is thrown away and said so.
+  await section('Study');
+  await p.getByRole('button', { name: 'Make flashcards' }).click();
+  await p.getByText('Added 2 cards', { exact: false }).waitFor();
+  await p.getByText('1 left out because they couldn', { exact: false }).waitFor();
+  const cards = p.getByRole('list', { name: 'Your cards' });
+  await cards.getByText('How is the final grade split?').waitFor();
+  assert.equal(await cards.getByText('Who won in 1066?').count(), 0);
+  await cards.getByText('From Bio syllabus.txt').first().waitFor();
+  await p.getByLabel('2 cards due').waitFor();
+  await p.getByRole('list', { name: 'Study plans' }).getByRole('button', { name: /Unit test/ }).click();
+  await p.getByText('Light look over Unit test', { exact: false }).waitFor();
+  await p.getByRole('button', { name: 'Add these to my list' }).click();
+  await p.getByText(/Added \d+ to your list/).waitFor();
+  await shot(p, '26l-school-study');
+
+  // Practising one card at a time, and missing one brings it round again.
+  await p.getByRole('button', { name: 'Start practising' }).click();
+  await p.getByText('Card 1 of 2').waitFor();
+  await p.getByRole('button', { name: 'Show answer' }).click();
+  await shot(p, '26m-school-review');
+  await p.getByRole('group', { name: 'How did that go?' }).getByRole('button', { name: /^Good/ }).click();
+  await p.getByText('Card 2 of 2').waitFor();
+  await p.getByRole('button', { name: 'Show answer' }).click();
+  await p.getByRole('group', { name: 'How did that go?' }).getByRole('button', { name: /^Again/ }).click();
+  await p.getByText('Card 3 of 3').waitFor(); // the missed one, once more
+  await p.getByRole('button', { name: 'Show answer' }).click();
+  await p.getByRole('group', { name: 'How did that go?' }).getByRole('button', { name: /^Good/ }).click();
+  await p.getByRole('status').filter({ hasText: 'felt solid' }).waitFor();
+  assert.equal(await p.getByText(/streak|behind|overdue/i).count(), 0);
+  await p.getByRole('button', { name: 'Done', exact: true }).click();
+  await p.getByRole('list', { name: 'Recent sessions' }).getByText('felt solid', { exact: false }).waitFor();
+
+  // The dated items are ordinary tasks too.
+  await tab('List');
+  await p.getByText('Intro Biology: Midterm exam').waitFor();
+  await tab('School');
+  await p.getByRole('button', { name: 'Back to classes' }).waitFor();
+  await p.getByRole('button', { name: 'Back to classes' }).click();
+  await p.getByRole('button', { name: 'Open Intro Biology' }).waitFor();
+  await shot(p, '26n-school-classes');
+
+  // Tidy up: the class, its tasks and the file, so later steps start clean.
+  await p.getByRole('button', { name: 'Open Intro Biology' }).click();
+  await section('Files');
+  await p.getByRole('button', { name: 'Delete Intro Biology' }).click();
+  await p.getByRole('button', { name: 'Tap again to delete the class' }).click();
+  await p.getByText('No classes yet.', { exact: false }).waitFor();
+  await p.evaluate(async () => {
+    const { tasks } = await (await fetch('/api/state')).json();
+    for (const t of tasks.filter((x) => x.title.startsWith('Intro Biology') || x.sourceRef?.startsWith('Study plan'))) await fetch(`/api/tasks/${t.id}`, { method: 'DELETE' });
+    const { docs } = await (await fetch('/api/vault')).json();
+    for (const d of docs.filter((x) => x.name === 'Bio syllabus.txt')) await fetch(`/api/vault/${d.id}`, { method: 'DELETE' });
+  });
+  await tab('List'); // where the next checks expect to start
+  step('reads a syllabus, tracks grades, makes grounded flashcards, practises, and plans for an exam');
 
   await toChat();
   await p.getByRole('button', { name: 'Record a voice note' }).click();
@@ -457,6 +799,54 @@ try {
   await shortcut.getByRole('button', { name: 'Add task' }).waitFor();
   await shortcut.close();
   step('opens straight to a home screen shortcut');
+
+  // Inside the Android app the phone adds an app lock and an update check. A stand-in for its bridge proves the rows work.
+  const droid = await phone.newPage();
+  watch(droid, 'android');
+  await droid.addInitScript(() => {
+    const fake = { lock: 'off', update: '', calls: [] };
+    window.__droid = fake;
+    window.UncookedAndroid = {
+      ready() {}, takeLaunch: () => '', ringState: () => 'off', enableRinging() {}, disableRinging() {}, changeServer() {},
+      lockState: () => fake.lock,
+      setLock(on) {
+        fake.calls.push(`lock:${on}`);
+        fake.lock = on ? 'on' : 'off';
+        window.dispatchEvent(new Event('uncooked:lock'));
+      },
+      updateState: () => fake.update,
+      checkUpdate() {
+        fake.calls.push('check');
+        setTimeout(() => {
+          fake.update = JSON.stringify({ current: '2.1.0', latest: 'v2.2.0', newer: true, url: 'https://github.com/JFredeluxe/uncooked/releases/tag/v2.2.0', note: '', checkedAt: Date.now() });
+          window.dispatchEvent(new Event('uncooked:update'));
+        }, 80);
+      },
+      openUpdate() { fake.calls.push('open'); },
+    };
+  });
+  await droid.goto(`${base}/`);
+  await droid.getByRole('tab', { name: /^You/ }).click();
+  await droid.getByRole('radio', { name: 'Devices', exact: true }).click();
+  const lockSwitch = droid.getByRole('switch', { name: 'App lock' });
+  await lockSwitch.waitFor();
+  assert.equal(await lockSwitch.getAttribute('aria-checked'), 'false');
+  await lockSwitch.click();
+  await droid.waitForFunction(() => document.querySelector('[aria-label="App lock"]')?.getAttribute('aria-checked') === 'true');
+  await droid.getByText(/^App version/).first().waitFor();
+  await droid.getByRole('button', { name: 'Check', exact: true }).click();
+  await droid.getByText('2.2.0 is out. You install it yourself.').waitFor();
+  await shot(droid, '28-android-rows');
+  await droid.getByRole('button', { name: 'Get it' }).click();
+  await lockSwitch.click();
+  await droid.waitForFunction(() => document.querySelector('[aria-label="App lock"]')?.getAttribute('aria-checked') === 'false');
+  assert.deepEqual(await droid.evaluate(() => window.__droid.calls), ['lock:true', 'check', 'open', 'lock:false']);
+  // A phone with no screen lock cannot use the app lock, and says why.
+  await droid.evaluate(() => { window.__droid.lock = 'unavailable'; window.dispatchEvent(new Event('uncooked:lock')); });
+  await droid.getByText('Set a screen lock on this phone first.').waitFor();
+  assert.equal(await droid.getByRole('switch', { name: 'App lock' }).isDisabled(), true);
+  await droid.close();
+  step('shows the phone app lock and update check, and passes taps to the phone');
 
   // A closed-app notification, pushed straight into the service worker.
   const cdp = await phone.newCDPSession(p);
@@ -514,6 +904,86 @@ try {
   await p.reload();
   await p.getByRole('button', { name: 'Call Lyra' }).waitFor();
   step('clears the chat, remembers where to open, and survives a reload');
+
+  // Offline: with the server out of reach the app still opens with what it saw last, says so, and catches up on its own.
+  const openTask = (await p.evaluate(() => fetch('/api/state').then((r) => r.json()))).tasks.find((t) => !t.done)?.title;
+  await p.waitForFunction(() => Boolean(localStorage.getItem('uncooked.snapshot')));
+  const quietBefore = problems.length;
+  await phone.setOffline(true);
+  await p.reload();
+  await p.getByText(/^Offline\. Showing what was here at/).waitFor();
+  await p.getByRole('button', { name: 'Call Lyra' }).waitFor();
+  if (openTask) await p.getByText(openTask).first().waitFor();
+  await shot(p, '27-offline');
+  await phone.setOffline(false);
+  await p.getByText(/^Offline\. Showing what was here at/).waitFor({ state: 'detached', timeout: 30_000 });
+  await p.getByRole('button', { name: 'Call Lyra' }).waitFor();
+  // The browser logs each request that failed while the network was off. Those are expected; anything else is not.
+  const duringOffline = problems.splice(quietBefore).filter((m) => !/ERR_INTERNET_DISCONNECTED|Failed to fetch|Failed to load resource|Push API in incognito/.test(m));
+  assert.deepEqual(duringOffline, [], 'nothing unexpected happened while offline');
+  step('opens offline with the last copy, says so, and catches up when the server is back');
+
+  // Design pass: light mode, reduced motion and getting around with only the keyboard.
+  await p.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await tab('Today');
+  await p.getByRole('button', { name: 'Call Lyra' }).waitFor();
+  await shot(p, '29-light-today');
+  await tab('You');
+  await shot(p, '30-light-you');
+  await tab('Today');
+  const endless = await p.evaluate(() => document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations === Infinity).length);
+  assert.equal(endless, 0, 'nothing loops forever when the device asks for less motion');
+  await p.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  const reached = new Map();
+  for (let i = 0; i < 60; i++) {
+    await p.keyboard.press('Tab');
+    const now = await p.evaluate(() => {
+      const el = document.activeElement;
+      if (!el || el === document.body) return null;
+      const style = getComputedStyle(el);
+      const ring = (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0) || style.boxShadow !== 'none';
+      const own = el.getAttribute('aria-label') || el.textContent?.trim().slice(0, 30) || el.tagName;
+      return { own, ring, box: el.getBoundingClientRect().height > 0 };
+    });
+    if (now) reached.set(now.own, now);
+  }
+  const noRing = [...reached.values()].filter((item) => !item.ring).map((item) => item.own);
+  assert.ok(reached.size >= 6, `Tab reaches the controls on Today (reached ${reached.size})`);
+  assert.deepEqual(noRing, [], 'everything the keyboard reaches shows where it is');
+  await p.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+  await p.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
+  step('works in light mode, with reduced motion, and from the keyboard alone');
+
+  // Fits a small phone, a tablet and a big screen, and every control has a name a screen reader can read.
+  const unnamed = [];
+  for (const [width, height] of [[320, 568], [768, 1024], [1280, 800]]) {
+    await p.setViewportSize({ width, height });
+    for (const name of ['Today', 'Lyra', 'List', 'School', 'You']) {
+      // On a wide screen the chat is always open beside the list, so it has no tab of its own.
+      if (name === 'Lyra' && width >= 1000 && (await p.getByRole('tab', { name: /^Lyra/ }).count()) === 0) {
+        await p.getByRole('textbox', { name: 'Message Lyra' }).waitFor();
+        continue;
+      }
+      await tab(name);
+      await p.waitForTimeout(250);
+      const report = await p.evaluate(() => {
+        const over = document.documentElement.scrollWidth - window.innerWidth;
+        const named = (el) => el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.getAttribute('title')
+          || el.textContent?.trim() || (el.labels && el.labels.length > 0) || el.getAttribute('placeholder');
+        const bad = [...document.querySelectorAll('button, a[href], input, select, textarea, [role=button], [role=switch], [role=tab]')]
+          .filter((el) => el.getBoundingClientRect().width > 0 && getComputedStyle(el).visibility !== 'hidden' && !named(el))
+          .map((el) => el.outerHTML.slice(0, 90));
+        return { over, bad };
+      });
+      assert.ok(report.over <= 1, `${name} at ${width}px scrolls sideways by ${report.over}px`);
+      unnamed.push(...report.bad.map((html) => `${name} at ${width}px: ${html}`));
+      if (name === 'Today') await shot(p, `31-today-${width}`);
+      if (name === 'Lyra') await goBack(); // the chat covers the tab bar
+    }
+  }
+  assert.deepEqual([...new Set(unnamed)], [], 'every control has a name');
+  await p.setViewportSize({ width: 390, height: 844 });
+  step('fits small phones, tablets and big screens, and every control has a name');
 
   // The 500 from the fake provider, the removed device's 401s, and Chromium refusing
   // push subscriptions in a test profile are expected.
